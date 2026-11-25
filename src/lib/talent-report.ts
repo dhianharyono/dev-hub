@@ -150,8 +150,8 @@ export function classifyArea(path: string): "frontend" | "backend" | "qa" | null
   )
     return "qa";
   const ext = p.slice(p.lastIndexOf("."));
-  if ([".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".astro"].includes(ext)) return "frontend";
-  if ([".go", ".py", ".php", ".java", ".kt", ".rb", ".cs", ".rs", ".sql", ".graphql"].includes(ext))
+  if ([".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".astro", ".dart", ".swift", ".kt"].includes(ext)) return "frontend";
+  if ([".go", ".py", ".php", ".java", ".rb", ".cs", ".rs", ".sql", ".graphql"].includes(ext))
     return "backend";
   if ([".ts", ".js", ".mjs", ".cjs"].includes(ext)) {
     return BACKEND_TS_PATH_RE.test(p) ? "backend" : "frontend";
@@ -171,7 +171,9 @@ export function languageOf(path: string): string {
     ".py": "Python",
     ".php": "PHP",
     ".java": "Java",
-    ".kt": "Kotlin",
+    ".kt": "Kotlin (Android)",
+    ".dart": "Dart (Flutter)",
+    ".swift": "Swift (iOS)",
     ".rb": "Ruby",
     ".cs": "C#",
     ".rs": "Rust",

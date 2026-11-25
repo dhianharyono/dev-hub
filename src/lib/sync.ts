@@ -191,7 +191,7 @@ async function runRetroScan(days: number) {
          AND EXISTS (
            SELECT 1 FROM gl_commit_files x
            WHERE x.sha = f.sha
-             AND (x.issues_json IS NULL OR x.issues_json NOT LIKE '%"v":2%')
+             AND (x.issues_json IS NULL OR x.issues_json NOT LIKE '%"v":3%')
          )`,
     )
     .all(start.toISOString(), ...params) as { sha: string; project_id: number }[];
