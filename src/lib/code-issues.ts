@@ -56,7 +56,7 @@ export interface IssueLocation {
 export const MAX_LOCATIONS_PER_KEY = 20;
 
 /** Versi format `issues_json`. Naikkan bila bentuknya berubah agar retro-scan jalan. */
-export const ISSUE_JSON_VERSION = 2;
+export const ISSUE_JSON_VERSION = 3;
 
 const SNIPPET_MAX = 160;
 
@@ -120,7 +120,7 @@ export const EMPTY_COUNTS: IssueCounts = {
 
 const TS_RE = /\.(ts|tsx)$/i;
 const CODE_RE =
-  /\.(ts|tsx|js|jsx|mjs|cjs|php|py|go|java|kt|rb|swift|rs|vue|svelte|sql|css|scss|sass|less)$/i;
+  /\.(ts|tsx|js|jsx|mjs|cjs|php|py|go|java|kt|rb|swift|rs|dart|vue|svelte|sql|css|scss|sass|less)$/i;
 const SQL_FILE_RE = /\.sql$/i;
 
 /** Bahasa untuk profil skill per bahasa; null = bukan bahasa kode. */
@@ -135,8 +135,11 @@ export function languageOf(path: string): string | null {
   if (p.endsWith(".py")) return "Python";
   if (p.endsWith(".go")) return "Go";
   if (p.endsWith(".java")) return "Java";
+  if (p.endsWith(".dart")) return "Dart (Flutter)";
   if (p.endsWith(".vue") || p.endsWith(".svelte")) return "Vue/Svelte";
-  if (/\.(kt|rb|swift|rs)$/.test(p)) return "Lainnya";
+  if (p.endsWith(".kt")) return "Kotlin (Android)";
+  if (p.endsWith(".swift")) return "Swift (iOS)";
+  if (/\.(rb|rs)$/.test(p)) return "Lainnya";
   return null;
 }
 

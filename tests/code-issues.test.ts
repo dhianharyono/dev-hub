@@ -91,6 +91,12 @@ describe('Pemindai statis: aturan per baris', () => {
     expect(result.lines).toBe(0);
     expect(result.counts.secret).toBe(0);
   });
+
+  it('memindai baris tambahan Dart untuk Flutter', () => {
+    const result = scanAddedLines('lib/main.dart', ['void main() {', '  print("debug");', '}']);
+    expect(result.lines).toBe(3);
+    expect(result.counts.debugPrint).toBe(1);
+  });
 });
 
 describe('Pemindai statis: agregasi dan penilaian', () => {
@@ -145,6 +151,9 @@ describe('Pemindai statis: agregasi dan penilaian', () => {
     expect(languageOf('api/index.php')).toBe('PHP');
     expect(languageOf('db/schema.sql')).toBe('SQL');
     expect(languageOf('styles/a.scss')).toBe('CSS');
+    expect(languageOf('lib/main.dart')).toBe('Dart (Flutter)');
+    expect(languageOf('android/app/MainActivity.kt')).toBe('Kotlin (Android)');
+    expect(languageOf('ios/Runner/AppDelegate.swift')).toBe('Swift (iOS)');
     expect(languageOf('README.md')).toBeNull();
   });
 });
@@ -185,7 +194,7 @@ describe('Pemindai statis: lokasi temuan', () => {
       counts: { ...emptyBundle().counts, todo: 1 },
       loc: { todo: [{ line: 1, snippet: '// TODO: rapikan' }] },
     });
-    expect(JSON.parse(fresh).v).toBe(2);
+    expect(JSON.parse(fresh).v).toBe(3);
     const roundTrip = readIssues(fresh);
     expect(roundTrip?.loc?.todo?.[0].line).toBe(1);
   });

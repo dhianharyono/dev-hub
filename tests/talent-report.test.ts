@@ -92,9 +92,15 @@ describe("Rapor Talent: area dan bahasa", () => {
     expect(classifyArea("src/app/api/users/route.ts")).toBe("backend");
     expect(classifyArea("src/lib/api.spec.ts")).toBe("qa");
     expect(classifyArea("tests/api.test.ts")).toBe("qa");
+    expect(classifyArea("lib/main.dart")).toBe("frontend");
+    expect(classifyArea("android/app/MainActivity.kt")).toBe("frontend");
+    expect(classifyArea("ios/Runner/AppDelegate.swift")).toBe("frontend");
     expect(languageOf("src/app/page.tsx")).toBe("TypeScript (React)");
     expect(languageOf("src/lib/api.ts")).toBe("TypeScript");
     expect(languageOf("main.go")).toBe("Go");
+    expect(languageOf("lib/main.dart")).toBe("Dart (Flutter)");
+    expect(languageOf("android/app/MainActivity.kt")).toBe("Kotlin (Android)");
+    expect(languageOf("ios/Runner/AppDelegate.swift")).toBe("Swift (iOS)");
   });
 
   it("derives the primary role from added lines", () => {
