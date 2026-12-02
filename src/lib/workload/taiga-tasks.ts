@@ -30,6 +30,13 @@ export async function getProjectAttrDefs(projectId: number): Promise<CustomAttrD
   }
 }
 
+/** Kunci bulan sebelum bulan `monthKey` (format YYYY-MM). */
+function monthKeyBefore(monthKey: string): string {
+  const [year, month] = monthKey.split('-').map(Number);
+  const previous = new Date(year, month - 2, 1);
+  return `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export async function fetchUserTasksWithDetails(
   userId: number,
   targetMonth: string,
@@ -54,17 +61,21 @@ export async function fetchUserTasksWithDetails(
     rawTasksCache = { userId, data: rawTasks, timestamp: now };
   }
 
-  const targetMonthTasks = rawTasks.filter((t) =>
-    (t.created_date || '').startsWith(targetMonth),
-  );
+  // Task dihitung ke bulan activity date-nya, bukan bulan pembuatannya. Task
+  // yang dibuat akhir bulan lalu tetapi dikerjakan bulan ini tetap ikut.
+  const previousMonthKey = monthKeyBefore(targetMonth);
+  const candidates = rawTasks.filter((t) => {
+    const createdMonth = (t.created_date || '').slice(0, 7);
+    return createdMonth === targetMonth || createdMonth === previousMonthKey;
+  });
 
   const projectIds = Array.from(
-    new Set(targetMonthTasks.map((t) => t.project)),
+    new Set(candidates.map((t) => t.project)),
   );
   await Promise.all(projectIds.map((pid) => getProjectAttrDefs(pid)));
 
   // Identify tasks needing Custom Attribute Values (CAV)
-  const uncachedTasks = targetMonthTasks.filter(
+  const uncachedTasks = candidates.filter(
     (t) => !taskCavCache.has(t.id) || taskCavCache.get(t.id)!.modifiedDate !== t.modified_date,
   );
 
@@ -104,7 +115,7 @@ export async function fetchUserTasksWithDetails(
     }
   }
 
-  const tasksWithDetails: WorkloadTask[] = targetMonthTasks.map((t) => {
+  const tasksWithDetails: WorkloadTask[] = candidates.flatMap((t) => {
     const pSlug = t.project_extra_info?.slug || String(t.project);
     const pName = t.project_extra_info?.name || pSlug;
     const defs = attrDefsCache.get(t.project) || [];
@@ -125,6 +136,8 @@ export async function fetchUserTasksWithDetails(
       (actDateDef ? String(cavVals[String(actDateDef.id)] || '') : '') ||
       t.created_date.slice(0, 10);
     if (!activityDate) activityDate = t.created_date.slice(0, 10);
+    // Task yang activity date-nya bukan bulan target tidak dihitung di bulan ini.
+    if (!activityDate.startsWith(targetMonth)) return [];
 
     // Resolve Start Time
     const startTime =
@@ -168,21 +181,23 @@ export async function fetchUserTasksWithDetails(
         year: 'numeric',
       }) + `, ${startTime}`;
 
-    return {
-      id: t.id,
-      ref: t.ref,
-      subject: t.subject,
-      project: pSlug,
-      projectName: pName,
-      status: statusName,
-      priority: 'Medium',
-      activityDate,
-      startTime,
-      timeSpentHours: hours,
-      isClosed,
-      updatedAt: updatedAtStr,
-      url: `${s.taigaBaseUrl}/project/${pSlug}/task/${t.ref}`,
-    };
+    return [
+      {
+        id: t.id,
+        ref: t.ref,
+        subject: t.subject,
+        project: pSlug,
+        projectName: pName,
+        status: statusName,
+        priority: 'Medium',
+        activityDate,
+        startTime,
+        timeSpentHours: hours,
+        isClosed,
+        updatedAt: updatedAtStr,
+        url: `${s.taigaBaseUrl}/project/${pSlug}/task/${t.ref}`,
+      },
+    ];
   });
 
   tasksWithDetails.sort((a, b) =>
