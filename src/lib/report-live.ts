@@ -264,7 +264,7 @@ export function getLiveReportData(days = 0): FullReportData {
     .prepare(
       `SELECT c.sha, c.project_id, c.authored_at, c.title, c.is_fix, c.adj_additions, c.adj_deletions
        FROM gl_commits c
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${commitIdentity}
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${commitIdentity}
        ORDER BY c.authored_at`,
     )
     .all(sIso, eIso, ...commitParams) as unknown as (FlowCommit & { title: string })[];
@@ -274,25 +274,26 @@ export function getLiveReportData(days = 0): FullReportData {
       `SELECT m.project_id, m.role, m.created_at, m.merged_at, m.source_branch, m.target_branch
        FROM gl_mrs m
        WHERE ((m.role = 'author' AND ${mrIdentity}
-         AND (m.created_at BETWEEN ? AND ? OR m.merged_at BETWEEN ? AND ?))
-         OR (m.role != 'author' AND m.merged_at BETWEEN ? AND ?))`,
+         AND (datetime(m.created_at) BETWEEN datetime(?) AND datetime(?)
+           OR datetime(m.merged_at) BETWEEN datetime(?) AND datetime(?)))
+         OR (m.role != 'author' AND datetime(m.merged_at) BETWEEN datetime(?) AND datetime(?)))`,
     )
     .all(...names, sIso, eIso, sIso, eIso, sIso, eIso) as unknown as FlowMr[];
 
   const flowEvents = d
-    .prepare('SELECT created_at, action, project_id, ref FROM gl_events WHERE created_at BETWEEN ? AND ?')
+    .prepare('SELECT created_at, action, project_id, ref FROM gl_events WHERE datetime(created_at) BETWEEN datetime(?) AND datetime(?)')
     .all(sIso, eIso) as unknown as FlowEvent[];
   const reaches = d
     .prepare(
       `SELECT r.sha, r.stage FROM gl_commit_reach r JOIN gl_commits c ON c.sha = r.sha
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${commitIdentity}`,
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${commitIdentity}`,
     )
     .all(sIso, eIso, ...commitParams) as unknown as ReachRow[];
   const files = d
     .prepare(
-      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json
+      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json, f.issue_masks, f.issue_added, f.issue_deleted
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${commitIdentity}`,
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${commitIdentity}`,
     )
     .all(sIso, eIso, ...commitParams) as unknown as ScoreFile[];
 
@@ -401,13 +402,13 @@ export function getLiveReportData(days = 0): FullReportData {
        LEFT JOIN (
          SELECT c.project_id, count(*) AS commits, sum(c.adj_additions) AS added, sum(c.adj_deletions) AS deleted
          FROM gl_commits c
-         WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${commitIdentity}
+         WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${commitIdentity}
          GROUP BY c.project_id
        ) c ON c.project_id = p.id
        LEFT JOIN (
          SELECT m.project_id, count(*) AS mrs
          FROM gl_mrs m
-         WHERE m.role = 'author' AND ${mrIdentity} AND m.merged_at BETWEEN ? AND ?
+         WHERE m.role = 'author' AND ${mrIdentity} AND datetime(m.merged_at) BETWEEN datetime(?) AND datetime(?)
          GROUP BY m.project_id
        ) m ON m.project_id = p.id
        WHERE COALESCE(c.commits, 0) > 0 OR COALESCE(m.mrs, 0) > 0`,

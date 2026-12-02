@@ -122,6 +122,12 @@ export interface ScoreFile extends CommitFileRow {
   added_hashes: string | null;
   deleted_hashes: string | null;
   issues_json?: string | null;
+  /** Bitmask isu per baris, sejajar `issue_added`. */
+  issue_masks?: string | null;
+  /** Sidik jari tiap baris tambahan (indentasi ikut), urut dengan bitmask. */
+  issue_added?: string | null;
+  /** Sidik jari tiap baris yang dihapus pada commit ini. */
+  issue_deleted?: string | null;
 }
 
 export interface ScoreInput {

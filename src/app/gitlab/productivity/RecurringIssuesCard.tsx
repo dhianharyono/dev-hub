@@ -169,7 +169,7 @@ export function RecurringIssuesCard({ card, days }: RecurringIssuesCardProps) {
   return (
     <section className='card animate-fade-up h-full flex flex-col' aria-labelledby='recurring-title'>
       <div className='card-title' id='recurring-title'>
-        <span>Isu Berulang pada Kode</span>
+        <span>Isu Berulang pada Kode (Kualitas Kode)</span>
       </div>
 
       {!card.diffReady ? (

@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { db } from "./db";
 import { getSettings, saveSettings, splitList } from "./settings";
 import { countDiff, gl, glAll, globToRegex, isExcluded, pool } from "./gitlab";
-import { scanAddedLines, serializeIssues } from "./code-issues";
+import { scanAddedLinesDetailed, serializeIssues } from "./code-issues";
+import { issueSignature } from "./issue-fixed";
 import { REVIEW_MAX_PER_CYCLE } from "./commit-review";
 import { runReviewBatch } from "./review-runner";
 
@@ -99,6 +100,27 @@ function lineHashes(diff: string, prefix: "+" | "-"): string[] {
   return out;
 }
 
+/** Isi baris yang dihapus pada patch diff (tanpa prefiks `-`). */
+function removedLines(diff: string): string[] {
+  const out: string[] = [];
+  for (const line of diff.split("\n")) {
+    if (!line.startsWith("-") || line.startsWith("---")) continue;
+    out.push(line.slice(1));
+  }
+  return out;
+}
+
+/**
+ * Batas sidik jari per file. Di atas batas ini sebagian baris tidak terlacak,
+ * sehingga "sisa isu" untuk file itu menjadi perkiraan.
+ */
+const ISSUE_SIGNATURE_MAX = 5000;
+
+/** Sidik jari setiap baris, urutannya sejajar dengan `issue_masks`. */
+function issueSignatures(lines: string[]): string[] {
+  return lines.slice(0, ISSUE_SIGNATURE_MAX).map(issueSignature);
+}
+
 export function startSync(days = 180, full = false) {
   const st = syncStatus();
   if (st.running) return st;
@@ -191,14 +213,16 @@ async function runRetroScan(days: number) {
          AND EXISTS (
            SELECT 1 FROM gl_commit_files x
            WHERE x.sha = f.sha
-             AND (x.issues_json IS NULL OR x.issues_json NOT LIKE '%"v":2%')
+             AND (x.issues_json IS NULL OR x.issues_json NOT LIKE '%"v":2%' OR x.issue_masks IS NULL OR x.issue_added IS NULL)
          )`,
     )
     .all(start.toISOString(), ...params) as { sha: string; project_id: number }[];
 
   st.total = rows.length;
   log(`${rows.length} commit perlu dipindai`);
-  const upd = d.prepare("UPDATE gl_commit_files SET issues_json = ? WHERE sha = ? AND path = ?");
+  const upd = d.prepare(
+    "UPDATE gl_commit_files SET issues_json = ?, issue_masks = ?, issue_added = ?, issue_deleted = ? WHERE sha = ? AND path = ?",
+  );
   let scanned = 0;
   let failed = 0;
 
@@ -211,8 +235,16 @@ async function runRetroScan(days: number) {
       for (const file of diffs) {
         const filePath = file.new_path || file.path || "";
         if (!filePath) continue;
-        const bundle = scanAddedLines(filePath, addedLines(file.diff ?? ""));
-        upd.run(serializeIssues(bundle), row.sha, filePath);
+        const added = addedLines(file.diff ?? "");
+        const bundle = scanAddedLinesDetailed(filePath, added);
+        upd.run(
+          serializeIssues(bundle),
+          JSON.stringify(bundle.masks.slice(0, ISSUE_SIGNATURE_MAX)),
+          JSON.stringify(issueSignatures(added)),
+          JSON.stringify(issueSignatures(removedLines(file.diff ?? ""))),
+          row.sha,
+          filePath,
+        );
       }
       scanned++;
     } catch (e) {
@@ -289,7 +321,7 @@ async function runSync(days: number, full: boolean) {
   );
   const insPipe = d.prepare("INSERT OR REPLACE INTO gl_pipelines(id, project_id, status, ref, created_at, web_url) VALUES (?,?,?,?,?,?)");
   const insFile = d.prepare(
-    "INSERT OR REPLACE INTO gl_commit_files(sha, project_id, path, added, deleted, added_hashes, deleted_hashes, issues_json) VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT OR REPLACE INTO gl_commit_files(sha, project_id, path, added, deleted, added_hashes, deleted_hashes, issues_json, issue_masks, issue_added, issue_deleted) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
   );
   const insReach = d.prepare("INSERT OR REPLACE INTO gl_commit_reach(sha, stage) VALUES (?,?)");
   const DELAYED_STAGES: { stage: string; refs: string[] }[] = [
@@ -313,6 +345,9 @@ async function runSync(days: number, full: boolean) {
     pushRefs.set(e.project_id, set);
   }
   const shaHasFiles = d.prepare("SELECT 1 FROM gl_commit_files WHERE sha = ? LIMIT 1");
+  const shaNeedsMasks = d.prepare(
+    "SELECT 1 FROM gl_commit_files WHERE sha = ? AND (issue_masks IS NULL OR issue_added IS NULL) LIMIT 1",
+  );
 
   await pool(projects, 4, async (p) => {
     try {
@@ -338,7 +373,7 @@ async function runSync(days: number, full: boolean) {
         const del = c.stats?.deletions ?? 0;
         let adjAdd = add,
           adjDel = del;
-        if (!isMerge && !shaHasFiles.get(c.id)) {
+        if (!isMerge && (!shaHasFiles.get(c.id) || shaNeedsMasks.get(c.id))) {
           try {
             const diffs = await glAll<{ new_path: string; path?: string; diff: string }>(`/projects/${p.id}/repository/commits/${c.id}/diff?`, 5);
             adjAdd = 0;
@@ -350,8 +385,21 @@ async function runSync(days: number, full: boolean) {
               if (isExcluded(filePath, excludes)) continue;
               adjAdd += cnt.add;
               adjDel += cnt.del;
-              const issues = scanAddedLines(filePath, addedLines(f.diff));
-              insFile.run(c.id, p.id, filePath, cnt.add, cnt.del, JSON.stringify(lineHashes(f.diff, "+")), JSON.stringify(lineHashes(f.diff, "-")), serializeIssues(issues));
+              const added = addedLines(f.diff);
+              const issues = scanAddedLinesDetailed(filePath, added);
+              insFile.run(
+                c.id,
+                p.id,
+                filePath,
+                cnt.add,
+                cnt.del,
+                JSON.stringify(lineHashes(f.diff, "+")),
+                JSON.stringify(lineHashes(f.diff, "-")),
+                serializeIssues(issues),
+                JSON.stringify(issues.masks.slice(0, ISSUE_SIGNATURE_MAX)),
+                JSON.stringify(issueSignatures(added)),
+                JSON.stringify(issueSignatures(removedLines(f.diff))),
+              );
             }
             const diffFiles = diffs.map((df) => df.new_path).filter(Boolean);
             if (diffFiles.length > 0) {

@@ -119,7 +119,7 @@ export function HotspotTableCard({ card, days }: HotspotTableCardProps) {
   return (
     <section className='card animate-fade-up' aria-labelledby='hotspot-title'>
       <div className='card-title' id='hotspot-title'>
-        <span>Hotspot — File Paling Sering Diubah</span>
+        <span>Hotspot — File Paling Sering Diubah (Kualitas Kode)</span>
       </div>
 
       {!card.diffReady ? (

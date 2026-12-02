@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ISSUE_KEYS,
+  ISSUE_MASK_BITS,
   addBundles,
   collectIssueLocations,
   emptyBundle,
@@ -8,6 +9,7 @@ import {
   per100,
   readIssues,
   scanAddedLines,
+  scanAddedLinesDetailed,
   serializeIssues,
   severityOf,
   staticPenalty,
@@ -101,6 +103,44 @@ describe('Pemindai statis: agregasi dan penilaian', () => {
     expect(readIssues(null)).toBeNull();
     expect(readIssues('bukan json')).toBeNull();
     expect(readIssues('{"lines":3}')).toBeNull();
+  });
+
+  it('menyimpan bitmask per baris yang jumlahnya sama dengan temuan', () => {
+    const lines = [
+      'console.log("a");',
+      'console.log("a");',
+      'const x: any = 1;',
+      'const y = 1;',
+    ];
+    const detail = scanAddedLinesDetailed('src/a.ts', lines);
+    expect(detail.masks).toHaveLength(lines.length);
+    for (const key of ISSUE_KEYS) {
+      const fromMask = detail.masks.reduce(
+        (sum, mask) => sum + (mask & ISSUE_MASK_BITS[key] ? 1 : 0),
+        0,
+      );
+      expect(fromMask).toBe(detail.counts[key]);
+    }
+    expect(detail.counts.duplicate).toBe(1);
+    expect(detail.counts.debugPrint).toBe(2);
+    expect(detail.counts.anyType).toBe(1);
+  });
+
+  it('menghitung bitmask untuk baris yang tidak masuk daftar lokasi', () => {
+    const lines = Array.from({ length: 30 }, () => 'console.log("x");');
+    const detail = scanAddedLinesDetailed('src/b.ts', lines);
+    expect(detail.loc?.debugPrint).toHaveLength(20);
+    const fromMask = detail.masks.reduce(
+      (sum, mask) => sum + (mask & ISSUE_MASK_BITS.debugPrint ? 1 : 0),
+      0,
+    );
+    expect(fromMask).toBe(30);
+  });
+
+  it('tidak meninggalkan mask untuk file non-kode', () => {
+    const detail = scanAddedLinesDetailed('README.md', ['console.log("x");']);
+    expect(detail.lines).toBe(0);
+    expect(detail.masks.every((mask) => mask === 0)).toBe(true);
   });
 
   it('menjumlahkan bundle per file', () => {

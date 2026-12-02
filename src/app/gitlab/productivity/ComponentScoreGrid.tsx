@@ -39,7 +39,6 @@ export function ComponentScoreGrid({ card }: ComponentScoreGridProps) {
     <section className='card animate-fade-up' aria-labelledby='component-score-title'>
       <div className='card-title' id='component-score-title'>
         <span>Skor Komponen &amp; Potensi Kenaikan</span>
-        <span className='badge badge-cyan'>6 Komponen</span>
       </div>
 
       <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3'>

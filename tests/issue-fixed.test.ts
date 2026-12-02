@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { countAfterFix, expiryOf, lineHash, resolveFixState, type LineEvent } from '../src/lib/issue-fixed';
+import {
+  countAfterFix,
+  expiryOf,
+  issueSignature,
+  lineHash,
+  remainingAfterDeletes,
+  resolveFixState,
+  type LineEvent,
+} from '../src/lib/issue-fixed';
 
 const HASH = 'a'.repeat(16);
 
@@ -16,6 +24,41 @@ describe('lineHash', () => {
   it('mengembalikan null untuk baris terlalu pendek', () => {
     expect(lineHash('a = 1')).toBeNull();
     expect(lineHash('   ')).toBeNull();
+  });
+});
+
+describe('issueSignature', () => {
+  it('tetap memberi sidik jari untuk baris pendek', () => {
+    expect(issueSignature('}')).toHaveLength(16);
+    expect(issueSignature('/>')).not.toBe(issueSignature('}'));
+  });
+
+  it('membedakan indentasi sehingga `}` pada level berbeda tidak tertukar', () => {
+    expect(issueSignature('    }')).not.toBe(issueSignature('        }'));
+  });
+
+  it('menyamakan spasi di dalam baris', () => {
+    expect(issueSignature('  const a  =  1;')).toBe(issueSignature('  const a = 1;'));
+  });
+});
+
+describe('remainingAfterDeletes', () => {
+  it('menghitung satu perbaikan walau baris identik muncul berkali-kali', () => {
+    const occurrences = new Map([['brace', 5]]);
+    const added = new Map([['brace', 5]]);
+    const deleted = new Map([['brace', 1]]);
+    expect(remainingAfterDeletes(occurrences, added, deleted)).toBe(4);
+  });
+
+  it('menghitung semua baris identik sudah hilang', () => {
+    const occurrences = new Map([['brace', 3]]);
+    const added = new Map([['brace', 3]]);
+    const deleted = new Map([['brace', 3]]);
+    expect(remainingAfterDeletes(occurrences, added, deleted)).toBe(0);
+  });
+
+  it('menganggap belum diperbaiki bila sidik jari tidak punya catatan penambahan', () => {
+    expect(remainingAfterDeletes(new Map([['x', 2]]), new Map(), new Map())).toBe(2);
   });
 });
 

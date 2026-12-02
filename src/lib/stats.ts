@@ -1,9 +1,17 @@
 import "server-only";
 import { db } from "./db";
 import { getSettings, splitList } from "./settings";
-import { collectIssueLocations, type IssueKey, type IssueLocationDetail } from "./code-issues";
+import {
+  ISSUE_KEYS,
+  ISSUE_MASK_BITS,
+  collectIssueLocations,
+  languageOf,
+  readIssues,
+  type IssueKey,
+  type IssueLocationDetail,
+} from "./code-issues";
 import { expiryOf, lineHash, resolveFixState, type LineEvent } from "./issue-fixed";
-import { applyAfterFix } from "./skill-after-fix";
+import { afterFixTotals, applyAfterFix } from "./skill-after-fix";
 import {
   buildHotspotDetail,
   buildLanguageDetail,
@@ -250,7 +258,7 @@ export function loadScorecard(days: number, endDate = new Date()) {
     .prepare(
       `SELECT c.sha, c.project_id, c.authored_at, c.title, c.is_fix, c.adj_additions, c.adj_deletions
        FROM gl_commits c
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}
        ORDER BY c.authored_at`,
     )
     .all(startIso, endIso, ...identityParams) as unknown as ScoreCommit[];
@@ -260,30 +268,31 @@ export function loadScorecard(days: number, endDate = new Date()) {
       `SELECT m.project_id, m.role, m.created_at, m.merged_at, m.source_branch, m.target_branch
        FROM gl_mrs m
        WHERE ((m.role = 'author' AND ${mrIdentity}
-         AND (m.created_at BETWEEN ? AND ? OR m.merged_at BETWEEN ? AND ?))
-         OR (m.role != 'author' AND m.merged_at BETWEEN ? AND ?))`,
+         AND (datetime(m.created_at) BETWEEN datetime(?) AND datetime(?)
+           OR datetime(m.merged_at) BETWEEN datetime(?) AND datetime(?)))
+         OR (m.role != 'author' AND datetime(m.merged_at) BETWEEN datetime(?) AND datetime(?)))`,
     )
     .all(...mrIdentityParams, startIso, endIso, startIso, endIso, startIso, endIso) as unknown as FlowMr[];
 
   const events = d
     .prepare(
       `SELECT created_at, action, project_id, ref, noteable_type
-       FROM gl_events WHERE created_at BETWEEN ? AND ?`,
+       FROM gl_events WHERE datetime(created_at) BETWEEN datetime(?) AND datetime(?)`,
     )
     .all(startIso, endIso) as unknown as ScoreEvent[];
 
   const files = d
     .prepare(
-      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json
+      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json, f.issue_masks, f.issue_added, f.issue_deleted
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}`,
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}`,
     )
     .all(startIso, endIso, ...identityParams) as unknown as ScoreFile[];
 
   const reaches = d
     .prepare(
       `SELECT r.sha, r.stage FROM gl_commit_reach r JOIN gl_commits c ON c.sha = r.sha
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}`,
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}`,
     )
     .all(startIso, endIso, ...identityParams) as unknown as ReachRow[];
 
@@ -420,15 +429,24 @@ export function loadLanguageDetail(language: string, days: number, endDate = new
   const rows = d
     .prepare(
       `SELECT f.sha, f.project_id AS projectId, f.path, c.authored_at AS authoredAt,
-              f.issues_json AS issuesJson, p.path AS project
+              f.issues_json AS issuesJson, f.issue_masks AS issueMasks,
+              f.issue_added AS issueAdded, f.issue_deleted AS issueDeleted, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
        LEFT JOIN gl_projects p ON p.id = f.project_id
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
-    .all(startIso, endIso, ...params) as unknown as LanguageDetailRow[];
+    .all(startIso, endIso, ...params) as unknown as (LanguageDetailRow & SignatureRow)[];
 
-  const detail = buildLanguageDetail(language, rows);
+  const detail = buildLanguageDetail(language, rows, LANGUAGE_LOCATION_CANDIDATES);
+  const languageRows = rows.filter((row) => languageOf(row.path) === language);
+  const counts = { all: 0, open: 0, fixed: 0 };
+  for (const item of afterFixByKey(languageRows).values()) {
+    counts.all += item.count;
+    counts.open += item.after;
+  }
+  counts.fixed = Math.max(0, counts.all - counts.open);
+
   const states = attachFixState(
     detail.findings.flatMap((finding) =>
       finding.locations.map((location) => ({
@@ -438,25 +456,26 @@ export function loadLanguageDetail(language: string, days: number, endDate = new
         authoredAt: location.authoredAt,
         line: location.line,
         snippet: location.snippet,
+        key: finding.key,
         project: location.project,
       })),
     ),
+    languageRows,
     days,
   );
-  const stateByKey = new Map(
-    states.map((state) => [
-      `${state.sha}:${state.path}:${state.line}`,
-      { state: state.state, fixedAt: state.fixedAt, expiresAt: state.expiresAt },
-    ]),
-  );
+  const statesByFinding = new Map<IssueKey, IssueLocationState[]>();
+  for (const state of states) {
+    if (!state.key) continue;
+    const list = statesByFinding.get(state.key) ?? [];
+    list.push(state);
+    statesByFinding.set(state.key, list);
+  }
   return {
     ...detail,
+    counts,
     findings: detail.findings.map((finding) => ({
       ...finding,
-      locations: finding.locations.map((location) => ({
-        ...location,
-        ...(stateByKey.get(`${location.sha}:${location.path}:${location.line}`) ?? {}),
-      })),
+      locations: pickByState(statesByFinding.get(finding.key) ?? []),
     })),
   };
 }
@@ -474,7 +493,7 @@ export function loadRecurringDetail(
               c.adj_deletions, p.path AS project
        FROM gl_commits c
        LEFT JOIN gl_projects p ON p.id = c.project_id
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}
        ORDER BY c.authored_at`,
     )
     .all(startIso, endIso, ...params) as unknown as (ScoreCommit & {
@@ -483,9 +502,9 @@ export function loadRecurringDetail(
 
   const files = d
     .prepare(
-      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json
+      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json, f.issue_masks, f.issue_added, f.issue_deleted
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}`,
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}`,
     )
     .all(startIso, endIso, ...params) as unknown as ScoreFile[];
 
@@ -500,7 +519,7 @@ export function loadHotspotDetail(path: string, days: number, endDate = new Date
       `SELECT c.sha, c.title, c.authored_at, c.is_fix, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
        LEFT JOIN gl_projects p ON p.id = c.project_id
-       WHERE f.path = ? AND c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
+       WHERE f.path = ? AND c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
     .all(path, startIso, endIso, ...params) as unknown as {
@@ -520,6 +539,120 @@ export interface IssueLocationState extends IssueLocationDetail {
   fixedAt: string | null;
   /** Tanggal temuan keluar dari jendela periode, ISO; null untuk periode tahunan. */
   expiresAt: string | null;
+}
+
+/** Data file yang dibutuhkan untuk menghitung status perbaikan per baris. */
+interface SignatureRow {
+  sha: string;
+  projectId: number;
+  path: string;
+  authoredAt: string;
+  issuesJson: string | null;
+  issueAdded: string | null;
+  issueDeleted: string | null;
+  issueMasks: string | null;
+}
+
+interface FileSignatures {
+  added: Map<string, number>;
+  deleted: Map<string, number>;
+  lastDeletedAt: Map<string, string>;
+  occurrences: Map<IssueKey, Map<string, number>>;
+}
+
+function parseStringList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseNumberList(raw: string | null | undefined): number[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((item) => (typeof item === "number" && Number.isFinite(item) ? item : 0))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Ringkasan tiap file: berapa kali tiap sidik jari baris ditambah/dihapus, plus
+ * jumlah temuan per sidik jari dibaca dari bitmask. Sumbernya sama dengan kartu,
+ * jadi angka popup mengikuti hitungan yang sama.
+ */
+function buildFileSignatures(rows: SignatureRow[]): Map<string, FileSignatures> {
+  const out = new Map<string, FileSignatures>();
+  for (const row of rows) {
+    const fileKey = `${row.projectId}:${row.path}`;
+    const entry = out.get(fileKey) ?? {
+      added: new Map<string, number>(),
+      deleted: new Map<string, number>(),
+      lastDeletedAt: new Map<string, string>(),
+      occurrences: new Map<IssueKey, Map<string, number>>(),
+    };
+    const added = parseStringList(row.issueAdded);
+    for (const signature of added) {
+      entry.added.set(signature, (entry.added.get(signature) ?? 0) + 1);
+    }
+    for (const signature of parseStringList(row.issueDeleted)) {
+      entry.deleted.set(signature, (entry.deleted.get(signature) ?? 0) + 1);
+      const previous = entry.lastDeletedAt.get(signature);
+      if (!previous || row.authoredAt > previous) {
+        entry.lastDeletedAt.set(signature, row.authoredAt);
+      }
+    }
+    const bundle = readIssues(row.issuesJson);
+    const masks = parseNumberList(row.issueMasks);
+    if (bundle && masks.length === added.length) {
+      for (const key of ISSUE_KEYS) {
+        if (!bundle.counts[key]) continue;
+        let bySignature = entry.occurrences.get(key);
+        if (!bySignature) {
+          bySignature = new Map<string, number>();
+          entry.occurrences.set(key, bySignature);
+        }
+        masks.forEach((mask, index) => {
+          if ((mask & ISSUE_MASK_BITS[key]) === 0) return;
+          const signature = added[index];
+          if (!signature) return;
+          bySignature.set(signature, (bySignature.get(signature) ?? 0) + 1);
+        });
+      }
+    }
+    out.set(fileKey, entry);
+  }
+  return out;
+}
+
+/** Ubah baris popup ke bentuk yang dipakai modul hitung sisa temuan. */
+function toScoreFile(row: SignatureRow): ScoreFile {
+  return {
+    sha: row.sha,
+    project_id: row.projectId,
+    path: row.path,
+    added: 0,
+    deleted: 0,
+    added_hashes: null,
+    deleted_hashes: null,
+    issues_json: row.issuesJson,
+    issue_masks: row.issueMasks,
+    issue_added: row.issueAdded,
+    issue_deleted: row.issueDeleted,
+  } as ScoreFile;
+}
+
+/** Jumlah dan sisa temuan per jenis isu, memakai hitungan yang sama dengan kartu. */
+function afterFixByKey(
+  rows: SignatureRow[],
+): Map<IssueKey, { count: number; after: number }> {
+  return afterFixTotals(rows.map(toScoreFile));
 }
 
 /** Riwayat tambah/hapus per file untuk beberapa pasangan project+path. */
@@ -551,47 +684,100 @@ function fileLineHistory(pairs: { projectId: number; path: string }[]): Map<stri
     const list = out.get(`${row.projectId}:${row.path}`) ?? [];
     list.push({
       at: row.at,
-      added: parseHashList(row.addedHashes),
-      deleted: parseHashList(row.deletedHashes),
+      added: parseStringList(row.addedHashes),
+      deleted: parseStringList(row.deletedHashes),
     });
     out.set(`${row.projectId}:${row.path}`, list);
   }
   return out;
 }
 
-function parseHashList(raw: string | null): string[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
+/** Batas contoh lokasi yang dikirim ke popup untuk tiap status. */
+const SAMPLE_PER_STATE = 50;
+
+/** Kandidat lokasi per jenis isu sebelum dipilih 50 per status di popup bahasa. */
+const LANGUAGE_LOCATION_CANDIDATES = 400;
+
+/** Ambil maksimal `perState` lokasi untuk status terbuka dan sudah diperbaiki. */
+function pickByState<T extends { state: "open" | "fixed" }>(
+  locations: T[],
+  perState = SAMPLE_PER_STATE,
+): T[] {
+  const open = locations.filter((item) => item.state === "open").slice(0, perState);
+  const fixed = locations.filter((item) => item.state === "fixed").slice(0, perState);
+  return [...open, ...fixed];
 }
 
-/** Tandai tiap lokasi temuan: masih ada atau sudah dihapus commit sesudahnya. */
+/**
+ * Tandai tiap lokasi temuan: masih ada atau sudah dihapus commit sesudahnya.
+ *
+ * Sidik jari baris diambil dari `issue_added` pada indeks barisnya, jadi baris
+ * pendek seperti `}` ikut terlacak. Jatah "sudah diperbaiki" per sidik jari
+ * diambil dari selisih tambah/hapus, supaya lima baris `}` yang salah satunya
+ * dihapus dihitung satu perbaikan. Data lama tanpa sidik jari memakai cara hash.
+ */
 function attachFixState(
   locations: IssueLocationDetail[],
+  rows: SignatureRow[],
   days: number,
 ): IssueLocationState[] {
-  const pairs = new Map<string, { projectId: number; path: string }>();
-  for (const location of locations) {
-    if (!location.projectId || !location.path) continue;
-    pairs.set(`${location.projectId}:${location.path}`, {
+  const files = buildFileSignatures(rows);
+  const signaturesByRow = new Map<string, string[]>();
+  for (const row of rows) {
+    signaturesByRow.set(`${row.sha}:${row.path}`, parseStringList(row.issueAdded));
+  }
+  const signatureOf = (location: IssueLocationDetail): string | undefined =>
+    signaturesByRow.get(`${location.sha}:${location.path}`)?.[location.line - 1];
+
+  const quota = new Map<string, number>();
+  for (const [fileKey, entry] of files) {
+    for (const [key, occurrences] of entry.occurrences) {
+      for (const [signature, count] of occurrences) {
+        const left = Math.max(
+          0,
+          (entry.added.get(signature) ?? 0) - (entry.deleted.get(signature) ?? 0),
+        );
+        const fixed = count - Math.min(count, left);
+        if (fixed > 0) quota.set(`${fileKey}:${key}:${signature}`, fixed);
+      }
+    }
+  }
+
+  const legacy = locations.filter((location) => signatureOf(location) === undefined);
+  const legacyPairs = new Map<string, { projectId: number; path: string }>();
+  for (const location of legacy) {
+    legacyPairs.set(`${location.projectId}:${location.path}`, {
       projectId: location.projectId,
       path: location.path,
     });
   }
-  const history = fileLineHistory([...pairs.values()]);
+  const history = legacyPairs.size
+    ? fileLineHistory([...legacyPairs.values()])
+    : new Map<string, LineEvent[]>();
+
   return locations.map((location) => {
-    const events = history.get(`${location.projectId}:${location.path}`) ?? [];
-    const fix = resolveFixState(lineHash(location.snippet), events);
-    return {
-      ...location,
-      state: fix.state,
-      fixedAt: fix.fixedAt,
-      expiresAt: expiryOf(location.authoredAt, days),
-    };
+    const expiresAt = expiryOf(location.authoredAt, days);
+    const fileKey = `${location.projectId}:${location.path}`;
+    const signature = signatureOf(location);
+    if (signature === undefined) {
+      const fix = resolveFixState(
+        lineHash(location.snippet),
+        history.get(fileKey) ?? [],
+      );
+      return { ...location, state: fix.state, fixedAt: fix.fixedAt, expiresAt };
+    }
+    const quotaKey = location.key ? `${fileKey}:${location.key}:${signature}` : null;
+    const left = quotaKey ? (quota.get(quotaKey) ?? 0) : 0;
+    if (quotaKey && left > 0) {
+      quota.set(quotaKey, left - 1);
+      return {
+        ...location,
+        state: "fixed" as const,
+        fixedAt: files.get(fileKey)?.lastDeletedAt.get(signature) ?? null,
+        expiresAt,
+      };
+    }
+    return { ...location, state: "open" as const, fixedAt: null, expiresAt };
   });
 }
 
@@ -641,21 +827,26 @@ export function loadIssueLocations(key: IssueKey, days: number, endDate = new Da
   const rows = d
     .prepare(
       `SELECT f.sha, f.project_id AS projectId, f.path, c.authored_at AS authoredAt,
-              f.issues_json AS issuesJson, p.path AS project
+              f.issues_json AS issuesJson, f.issue_masks AS issueMasks,
+              f.issue_added AS issueAdded, f.issue_deleted AS issueDeleted, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
        LEFT JOIN gl_projects p ON p.id = f.project_id
-       WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
+       WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
-    .all(start.toISOString(), end.toISOString(), ...identityParams) as unknown as {
-    sha: string;
-    projectId: number;
-    path: string;
-    authoredAt: string;
-    issuesJson: string | null;
+    .all(start.toISOString(), end.toISOString(), ...identityParams) as unknown as (SignatureRow & {
     project: string | null;
-  }[];
+  })[];
 
-  const locations = collectIssueLocations(key, rows, 50);
-  return { key, locations: attachFixState(locations, days) };
+  const totals = afterFixByKey(rows).get(key) ?? { count: 0, after: 0 };
+  const all = collectIssueLocations(key, rows, Number.MAX_SAFE_INTEGER);
+  return {
+    key,
+    counts: {
+      all: totals.count,
+      open: totals.after,
+      fixed: Math.max(0, totals.count - totals.after),
+    },
+    locations: pickByState(attachFixState(all, rows, days)),
+  };
 }

@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS gl_commit_files (
   added_hashes   TEXT,
   deleted_hashes TEXT,
   issues_json    TEXT,               -- hasil pemindai statis per file
+  issue_masks    TEXT,               -- bitmask isu per baris, sejajar issue_added
+  issue_added    TEXT,               -- sidik jari tiap baris tambahan (indentasi ikut)
+  issue_deleted  TEXT,               -- sidik jari tiap baris yang dihapus
   PRIMARY KEY (sha, path)
 );
 CREATE INDEX IF NOT EXISTS idx_commit_files_path ON gl_commit_files(path);
@@ -139,6 +142,15 @@ export function db(): DatabaseSync {
     } catch {}
     try {
       d.exec("ALTER TABLE gl_commit_files ADD COLUMN issues_json TEXT;");
+    } catch {}
+    try {
+      d.exec("ALTER TABLE gl_commit_files ADD COLUMN issue_masks TEXT;");
+    } catch {}
+    try {
+      d.exec("ALTER TABLE gl_commit_files ADD COLUMN issue_added TEXT;");
+    } catch {}
+    try {
+      d.exec("ALTER TABLE gl_commit_files ADD COLUMN issue_deleted TEXT;");
     } catch {}
     try {
       d.exec("ALTER TABLE gl_commits ADD COLUMN author_name TEXT;");

@@ -68,6 +68,8 @@ export interface LanguageDetail {
   commits: number;
   score: number | null;
   findings: LanguageFinding[];
+  /** Jumlah dan sisa temuan seluruh jenis isu di bahasa ini. */
+  counts?: { all: number; open: number; fixed: number };
 }
 
 export interface LanguageDetailRow {
@@ -76,6 +78,9 @@ export interface LanguageDetailRow {
   path: string;
   authoredAt: string;
   issuesJson: string | null;
+  issueMasks?: string | null;
+  issueAdded?: string | null;
+  issueDeleted?: string | null;
   project?: string | null;
 }
 
@@ -89,6 +94,7 @@ export function statusLabelOf(status: IssueSeverity): "Kritis" | "Perhatian" | "
 export function buildLanguageDetail(
   language: string,
   rows: LanguageDetailRow[],
+  locationLimit = MAX_DETAIL_LOCATIONS,
 ): LanguageDetail {
   const totals: IssueCounts = { ...EMPTY_COUNTS };
   const commits = new Set<string>();
@@ -123,7 +129,7 @@ export function buildLanguageDetail(
       if (!locations) continue;
       const list = locationsByKey.get(key) ?? [];
       for (const item of locations) {
-        if (list.length >= MAX_DETAIL_LOCATIONS) break;
+        if (list.length >= locationLimit) break;
         list.push({
           path: row.path,
           line: item.line,
@@ -154,7 +160,7 @@ export function buildLanguageDetail(
       statusLabel: statusLabelOf(status),
       penalty: Math.round(issuePenalty(key, count, lines) * 10) / 10,
       files,
-      locations: (locationsByKey.get(key) ?? []).slice(0, MAX_DETAIL_LOCATIONS),
+      locations: (locationsByKey.get(key) ?? []).slice(0, locationLimit),
     };
   })
     .filter((finding): finding is LanguageFinding => finding !== null)

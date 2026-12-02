@@ -41,7 +41,6 @@ export function ActionPriorityCard({ card }: ActionPriorityCardProps) {
     <section className='card animate-fade-up' aria-labelledby='action-priority-title'>
       <div className='card-title' id='action-priority-title'>
         <span>Prioritas Aksi</span>
-        <span className='badge badge-green'>Target {card.potential.target}</span>
       </div>
 
       {card.actions.length === 0 ? (

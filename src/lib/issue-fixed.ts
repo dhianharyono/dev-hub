@@ -20,6 +20,20 @@ export function lineHash(text: string): string | null {
   return createHash("sha1").update(normalized).digest("hex").slice(0, 16);
 }
 
+/**
+ * Sidik jari baris untuk menghitung sisa temuan.
+ *
+ * Berbeda dari `lineHash`, indentasi ikut dihitung dan baris pendek seperti
+ * `}`, `{`, atau `/>` tetap punya sidik jari. Ini perlu karena sebagian besar
+ * temuan nesting justru berada di baris pendek. Sidik jari hanya unik per file,
+ * jadi yang dihitung adalah jumlah baris yang masih ada, bukan identitas baris.
+ */
+export function issueSignature(text: string): string {
+  const indent = (text.match(/^[ \t]*/)?.[0] ?? "").replace(/\t/g, "  ").length;
+  const body = text.trim().replace(/\s+/g, " ");
+  return createHash("sha1").update(`${indent}\u0000${body}`).digest("hex").slice(0, 16);
+}
+
 /** Riwayat satu file: satu commit yang menambah atau menghapus baris. */
 export interface LineEvent {
   /** Waktu commit, ISO. */
@@ -73,13 +87,38 @@ export interface FixCount {
 }
 
 /**
- * Hitung sisa temuan setelah perbaikan untuk satu bundel temuan.
+ * Sisa temuan setelah baris yang dihapus dikeluarkan, dihitung per sidik jari.
  *
- * Tiap file hanya menyimpan maksimal 20 lokasi per jenis temuan, sedangkan
- * jumlah temuannya bisa lebih besar (mis. nesting atau baris panjang). Bila
- * semua temuan terlacak, sisa dihitung pasti dari jumlah temuan dikurangi yang
- * terhapus. Bila tidak, sisa diperkirakan dari porsi baris terlacak yang
- * terhapus, dan `exact` bernilai false supaya UI bisa menandainya.
+ * `occurrences` = jumlah temuan per sidik jari di file ini; `added`/`deleted`
+ * = total kemunculan sidik jari itu di riwayat file, termasuk baris yang tidak
+ * bertemuan. Selisih bersih inilah yang membuat lima baris `}` yang salah
+ * satunya dihapus dihitung satu perbaikan, bukan lima.
+ */
+export function remainingAfterDeletes(
+  occurrences: ReadonlyMap<string, number>,
+  added: ReadonlyMap<string, number>,
+  deleted: ReadonlyMap<string, number>,
+): number {
+  let remaining = 0;
+  for (const [signature, count] of occurrences) {
+    const total = added.get(signature);
+    // Sidik jari tanpa catatan penambahan dianggap belum terbukti diperbaiki.
+    if (total === undefined) {
+      remaining += count;
+      continue;
+    }
+    const left = Math.max(0, total - (deleted.get(signature) ?? 0));
+    remaining += Math.min(count, left);
+  }
+  return remaining;
+}
+
+/**
+ * Hitung sisa temuan dari satu daftar hash baris temuan (cara lama).
+ *
+ * Dipakai sebagai cadangan untuk data yang belum punya sidik jari per baris.
+ * Semua hash yang terhapus dihitung sebagai perbaikan; `exact` bernilai false
+ * bila jumlah baris terlacak lebih sedikit daripada jumlah temuan.
  */
 export function countAfterFix(
   count: number,

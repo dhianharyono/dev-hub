@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Modal } from '@/components/Modal';
+import type { FixedCounts, FixedFilter } from '@/lib/fixed-filter';
 
 export interface DetailStat {
   label: string;
@@ -21,6 +22,8 @@ interface DetailModalProps {
   loading?: boolean;
   error?: string | null;
   action: string;
+  /** Kontrol filter status perbaikan di kanan judul daftar bukti. */
+  filter?: ReactNode;
   children?: ReactNode;
 }
 
@@ -86,6 +89,7 @@ export function DetailModal({
   loading = false,
   error = null,
   action,
+  filter,
   children,
 }: DetailModalProps) {
   return (
@@ -108,9 +112,12 @@ export function DetailModal({
         </div>
 
         <div>
-          <h4 className='text-[11px] font-bold uppercase tracking-wide text-slate-muted'>
-            {listTitle}
-          </h4>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h4 className='text-[11px] font-bold uppercase tracking-wide text-slate-muted'>
+              {listTitle}
+            </h4>
+            {filter}
+          </div>
           {loading ? (
             <div className='mt-2'>
               <DetailSkeleton />
@@ -130,6 +137,53 @@ export function DetailModal({
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Bar filter status perbaikan di judul daftar bukti popup. */
+export function DetailFilterBar({
+  value,
+  onChange,
+  counts,
+}: {
+  value: FixedFilter;
+  onChange: (filter: FixedFilter) => void;
+  counts: FixedCounts;
+}) {
+  if (counts.fixed === 0) return null;
+  const options: { key: FixedFilter; label: string; count: number }[] = [
+    { key: 'all', label: 'Semua', count: counts.all },
+    { key: 'open', label: 'Belum diperbaiki', count: counts.open },
+    { key: 'fixed', label: 'Sudah diperbaiki', count: counts.fixed },
+  ];
+  return (
+    <div
+      role='group'
+      aria-label='Filter status perbaikan'
+      className='inline-flex flex-wrap items-center gap-1 rounded-full bg-slate-100 p-1'
+    >
+      {options.map((option) => {
+        const active = option.key === value;
+        return (
+          <button
+            key={option.key}
+            type='button'
+            aria-pressed={active}
+            onClick={() => onChange(option.key)}
+            className={`cursor-pointer rounded-full px-3.5 py-2 text-[12px] font-semibold leading-none transition-colors ${
+              active
+                ? 'bg-white text-cyan-700 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {option.label}
+            <span className={`ml-1 ${active ? 'text-cyan-600' : 'text-slate-400'}`}>
+              {option.count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

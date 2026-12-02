@@ -5,10 +5,15 @@ import { Eye } from 'lucide-react';
 import type { LanguageDetail } from '@/lib/card-detail';
 import type { LanguageSkill, Scorecard } from '@/lib/scoring';
 import { buildIssuePrompt } from '@/lib/issue-prompt';
+import {
+  keepByFixedFilter,
+  type FixedFilter,
+} from '@/lib/fixed-filter';
 import { fixedHint, fixedLabel } from './fixed-label';
 import {
   DetailCodeRow,
   DetailCountRow,
+  DetailFilterBar,
   DetailModal,
   DetailNote,
   DetailProjectHeading,
@@ -86,6 +91,7 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
   const [detail, setDetail] = useState<LanguageDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fixedFilter, setFixedFilter] = useState<FixedFilter>('all');
   const sortedLanguages = [...languages].sort(
     (a, b) => (a.score ?? 101) - (b.score ?? 101) || b.lines - a.lines,
   );
@@ -98,21 +104,19 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
       : `Skor ${selected.language} ${selected.score}/100. Penalti datang dari temuan statis di file ${selected.language}; semakin padat temuannya per 100 baris, semakin besar penaltinya.`
     : '';
   const action = detail ? recommendationOf(detail) : '';
-  const fixedLocationCount = detail
-    ? detail.findings.reduce(
-        (sum, finding) =>
-          sum +
-          finding.locations.filter((location) => location.state === 'fixed')
-            .length,
-        0,
-      )
-    : 0;
-  const totalLocationCount = detail
-    ? detail.findings.reduce(
-        (sum, finding) => sum + finding.locations.length,
-        0,
-      )
-    : 0;
+  const allLocations = detail
+    ? detail.findings.flatMap((finding) => finding.locations)
+    : [];
+  const sampleFixedCount = allLocations.filter(
+    (location) => location.state === 'fixed',
+  ).length;
+  const fixedCounts = detail?.counts ?? {
+    all: allLocations.length,
+    open: allLocations.length - sampleFixedCount,
+    fixed: sampleFixedCount,
+  };
+  const fixedLocationCount = fixedCounts.fixed;
+  const totalLocationCount = fixedCounts.all;
   const promptBase = selected
     ? {
         subject: `Profil skill bahasa ${selected.language}`,
@@ -134,10 +138,12 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
     for (const group of groupByProject(
       detail.findings.flatMap((finding) =>
         finding.locations.length > 0
-          ? finding.locations.map((location) => ({
-              project: location.project,
-              text: `${finding.label}: ${location.path}:${location.line}`,
-            }))
+          ? finding.locations
+              .filter((location) => location.state !== 'fixed')
+              .map((location) => ({
+                project: location.project,
+                text: `${finding.label}: ${location.path}:${location.line}`,
+              }))
           : finding.files.map((file) => ({
               project: file.project,
               text: `${finding.label}: ${file.path} (${fmt(file.count)}×)`,
@@ -150,21 +156,36 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
       );
     }
   }
-  const promptFor = (project: string) =>
-    promptBase
-      ? buildIssuePrompt({
-          ...promptBase,
-          evidence: [{ project, items: evidenceByProject.get(project) ?? [] }],
-        })
-      : null;
+  /** Prompt hanya memuat temuan yang belum diperbaiki. */
+  const promptFor = (project: string) => {
+    const items = evidenceByProject.get(project) ?? [];
+    if (!promptBase || items.length === 0) return null;
+    return buildIssuePrompt({ ...promptBase, evidence: [{ project, items }] });
+  };
+  const visibleFindings = detail
+    ? detail.findings
+        .map((finding) => ({
+          finding,
+          locations: finding.locations.filter((location) =>
+            keepByFixedFilter(location.state, fixedFilter),
+          ),
+        }))
+        .filter(({ finding, locations }) =>
+          finding.locations.length === 0
+            ? fixedFilter !== 'fixed'
+            : locations.length > 0,
+        )
+    : [];
   // Satu tombol salin per project: taruh di heading pertama tempat project muncul.
   const firstHeadingForProject = new Set<string>();
-  if (detail) {
+  if (fixedFilter !== 'fixed') {
     const seenProjects = new Set<string>();
-    for (const finding of detail.findings) {
+    for (const { finding, locations } of visibleFindings) {
       const rows =
-        finding.locations.length > 0
-          ? finding.locations.map((location) => ({ project: location.project }))
+        locations.length > 0
+          ? locations
+              .filter((location) => location.state !== 'fixed')
+              .map((location) => ({ project: location.project }))
           : finding.files.map((file) => ({ project: file.project }));
       for (const group of groupByProject(rows)) {
         if (seenProjects.has(group.project)) continue;
@@ -204,6 +225,7 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
     setSelected(language);
     setDetail(null);
     setError(null);
+    setFixedFilter('all');
     setLoading(true);
   };
 
@@ -213,7 +235,7 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
       aria-labelledby='language-skill-title'
     >
       <div className='card-title' id='language-skill-title'>
-        <span>Profil Skill per Bahasa</span>
+        <span>Profil Skill per Bahasa (Skill Kode)</span>
       </div>
 
       {languages.length === 0 ? (
@@ -286,17 +308,25 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
             </table>
           </div>
 
-          <p className='text-[10.5px] text-slate-400 mt-3 leading-relaxed'>
-            {weakest
-              ? `${weakest.language} adalah titik terlemah (${weakest.score}). Perbaikan statis di bahasa itu memberi efek terbesar ke Skill Kode. `
-              : ''}
-            Intensif ≥3.000 baris, Aktif ≥800, Dasar di bawahnya.{' '}
-            {scannedFiles.toLocaleString('id-ID')} file /{' '}
-            {scannedLines.toLocaleString('id-ID')} baris dipindai ({coverage}%).
-            Kolom skor setelah perbaikan mengeluarkan temuan yang barisnya sudah
-            dihapus commit berikutnya; angka bertanda ≈ hanya perkiraan karena
-            temuannya lebih banyak dari lokasi yang tersimpan.
-          </p>
+          <ul className='mt-3 list-disc space-y-0.5 pl-4 text-[10.5px] text-slate-400 leading-relaxed marker:text-slate-300'>
+            {weakest && (
+              <li>
+                <span className='font-semibold text-slate-500'>{weakest.language}</span>{' '}
+                titik terlemah ({weakest.score}). Perbaikan statis di bahasa itu
+                memberi efek terbesar ke Skill Kode.
+              </li>
+            )}
+            <li>Intensitas: Intensif ≥3.000 baris, Aktif ≥800, Dasar di bawahnya.</li>
+            <li>
+              Cakupan: {scannedFiles.toLocaleString('id-ID')} file /{' '}
+              {scannedLines.toLocaleString('id-ID')} baris dipindai ({coverage}%).
+            </li>
+            <li>
+              Skor setelah perbaikan mengeluarkan temuan yang barisnya sudah dihapus
+              commit berikutnya; angka bertanda ≈ hanya muncul bila satu commit
+              menambah lebih dari 5.000 baris pada satu file.
+            </li>
+          </ul>
         </>
       )}
 
@@ -330,24 +360,42 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
         loading={loading}
         error={error}
         action={action}
+        filter={
+          <DetailFilterBar
+            value={fixedFilter}
+            onChange={setFixedFilter}
+            counts={fixedCounts}
+          />
+        }
       >
         {detail &&
           (detail.findings.length === 0 ? (
             <DetailNote>
               Tidak ada temuan statis pada file bahasa ini.
             </DetailNote>
+          ) : visibleFindings.length === 0 ? (
+            <DetailNote>
+              Tidak ada temuan dengan status{' '}
+              {fixedFilter === 'fixed' ? 'sudah diperbaiki' : 'belum diperbaiki'}.
+            </DetailNote>
           ) : (
             <div className='space-y-2'>
+              {allLocations.length < totalLocationCount && (
+                <DetailNote>
+                  Daftar di bawah memuat contoh lokasi, maksimal 50 untuk tiap status.
+                  Angka pada tab mencakup seluruh temuan periode ini.
+                </DetailNote>
+              )}
               {fixedLocationCount > 0 && (
                 <DetailNote>
-                  {fixedLocationCount} dari {totalLocationCount} lokasi temuan
-                  yang ditampilkan sudah dihapus di commit sesudahnya, jadi
-                  tidak perlu dikerjakan lagi. Skor bahasa tetap memakai temuan
-                  periode ini sampai commit asalnya keluar dari rentang.
+                  {fixedLocationCount} dari {totalLocationCount} temuan
+                  sudah dihapus di commit sesudahnya, jadi tidak perlu dikerjakan
+                  lagi. Skor bahasa tetap memakai temuan periode ini sampai commit
+                  asalnya keluar dari rentang.
                 </DetailNote>
               )}
               <ul className='space-y-2'>
-                {detail.findings.map((finding) => (
+                {visibleFindings.map(({ finding, locations }) => (
                   <li
                     key={finding.key}
                     className='rounded-md border border-border bg-surface-subtle px-2.5 py-2'
@@ -366,9 +414,9 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
                       {fmt(finding.count)} temuan · {finding.per100}/100 baris ·
                       penalti −{finding.penalty.toLocaleString('id-ID')}
                     </div>
-                    {finding.locations.length > 0 ? (
+                    {locations.length > 0 ? (
                       <div className='mt-1.5 space-y-1.5'>
-                        {groupByProject(finding.locations).map((group) => (
+                        {groupByProject(locations).map((group) => (
                           <div key={group.project || 'lain'}>
                             <DetailProjectHeading
                               project={group.project}

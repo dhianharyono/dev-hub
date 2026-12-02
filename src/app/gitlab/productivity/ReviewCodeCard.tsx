@@ -148,21 +148,15 @@ function PerformanceSection({ card }: { card: Scorecard }) {
 }
 
 export function ReviewCodeCard({ card, worklife }: ReviewCodeCardProps) {
-  const { score, count, insights } = card.review;
+  const { score, insights } = card.review;
 
   return (
     <section
       className='card animate-fade-up h-full flex flex-col'
       aria-labelledby='review-code-title'
     >
-      <div
-        className='card-title flex items-center justify-between'
-        id='review-code-title'
-      >
+      <div className='card-title' id='review-code-title'>
         <span>Insight</span>
-        {score !== null && count > 0 && (
-          <span className='badge badge-violet xs'>{count} commit dinilai</span>
-        )}
       </div>
 
       {score === null ? (

@@ -5,9 +5,14 @@ import { Eye } from 'lucide-react';
 import type { IssueKey } from '@/lib/code-issues';
 import type { IssueSeverity, Scorecard, StaticIssueRow } from '@/lib/scoring';
 import { buildIssuePrompt } from '@/lib/issue-prompt';
+import {
+  keepByFixedFilter,
+  type FixedFilter,
+} from '@/lib/fixed-filter';
 import { fixedHint, fixedLabel } from './fixed-label';
 import {
   DetailCodeRow,
+  DetailFilterBar,
   DetailModal,
   DetailNote,
   DetailProjectHeading,
@@ -122,10 +127,19 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
   const [locations, setLocations] = useState<IssueLocationDetail[]>([]);
   const [loadingLocations, setLoadingLocations] = useState(false);
   const [locationsError, setLocationsError] = useState<string | null>(null);
+  const [fixedFilter, setFixedFilter] = useState<FixedFilter>('all');
   const sortedIssues = [...issues].sort(
     (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status],
   );
-  const fixedCount = locations.filter((location) => location.state === 'fixed').length;
+  const fixedCounts = {
+    all: selected?.count ?? 0,
+    open: selected?.countAfter ?? 0,
+    fixed: Math.max(0, (selected?.count ?? 0) - (selected?.countAfter ?? 0)),
+  };
+  const fixedCount = fixedCounts.fixed;
+  const visibleLocations = locations.filter((location) =>
+    keepByFixedFilter(location.state, fixedFilter),
+  );
   const promptBase = selected
     ? {
         subject: `Isu statis: ${selected.label}`,
@@ -139,13 +153,27 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
         ],
       }
     : null;
-  const promptFor = (project: string, items: string[]) =>
-    promptBase ? buildIssuePrompt({ ...promptBase, evidence: [{ project, items }] }) : null;
+  const openEvidenceByProject = new Map<string, string[]>();
+  for (const group of groupByProject(
+    locations.filter((location) => location.state !== 'fixed'),
+  )) {
+    openEvidenceByProject.set(
+      group.project,
+      group.items.map((location) => `${location.path}:${location.line}`),
+    );
+  }
+  /** Prompt hanya memuat temuan yang belum diperbaiki. */
+  const promptFor = (project: string) => {
+    const items = openEvidenceByProject.get(project) ?? [];
+    if (!promptBase || items.length === 0) return null;
+    return buildIssuePrompt({ ...promptBase, evidence: [{ project, items }] });
+  };
 
   const openIssue = (issue: StaticIssueRow) => {
     setSelected(issue);
     setLocations([]);
     setLocationsError(null);
+    setFixedFilter('all');
     setLoadingLocations(true);
   };
 
@@ -172,7 +200,7 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
   return (
     <section className='card animate-fade-up h-full flex flex-col' aria-labelledby='static-issues-title'>
       <div className='card-title' id='static-issues-title'>
-        <span>Isu Statis pada Kode</span>
+        <span>Isu Statis pada Kode (Skill Kode)</span>
       </div>
 
       {issues.length === 0 ? (
@@ -205,7 +233,7 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
                       title={
                         issue.countAfterExact
                           ? `${issue.count - issue.countAfter} temuan sudah dihapus di commit sesudahnya.`
-                          : `Perkiraan: ${issue.count - issue.countAfter} temuan terlacak sudah dihapus, sebagian temuan tidak terlacak karena batas penyimpanan lokasi.`
+                          : `Perkiraan: ${issue.count - issue.countAfter} temuan terlacak sudah dihapus, sebagian temuan tidak terlacak karena satu commit menambah lebih dari 5.000 baris pada file ini.`
                       }
                     >
                       {afterCountLabel(issue)}
@@ -240,8 +268,9 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
             <li>Duplikasi hanya dihitung dalam file yang sama; duplikasi lintas file dilewati.</li>
             <li>Status memakai ambang per 100 baris; secret dihitung absolut.</li>
             <li>
-              Sisa isu mengeluarkan temuan yang barisnya sudah dihapus commit berikutnya; angka
-              bertanda ≈ hanya perkiraan karena temuannya lebih banyak dari lokasi yang tersimpan.
+              Sisa isu mengeluarkan temuan yang barisnya sudah dihapus commit berikutnya;
+              angka bertanda ≈ hanya muncul bila satu commit menambah lebih dari 5.000
+              baris pada satu file, sehingga tidak semua baris bisa dilacak.
             </li>
           </ul>
         </>
@@ -270,6 +299,13 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
         loading={loadingLocations}
         error={locationsError}
         action={selected ? ISSUE_DO[selected.key] : ''}
+        filter={
+          <DetailFilterBar
+            value={fixedFilter}
+            onChange={setFixedFilter}
+            counts={fixedCounts}
+          />
+        }
       >
         {selected &&
           (locations.length === 0 ? (
@@ -278,26 +314,36 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
                 ? 'Tidak ada temuan pada periode ini.'
                 : 'Lokasi menunggu pemindaian ulang. Jalankan pemindaian ulang agar posisi temuan tersimpan.'}
             </DetailNote>
+          ) : visibleLocations.length === 0 ? (
+            <DetailNote>
+              Tidak ada temuan dengan status{' '}
+              {fixedFilter === 'fixed' ? 'sudah diperbaiki' : 'belum diperbaiki'}.
+            </DetailNote>
           ) : (
             <div className='space-y-2'>
+              {locations.length < fixedCounts.all && (
+                <DetailNote>
+                  Daftar di bawah memuat contoh lokasi, maksimal 50 untuk tiap status.
+                  Angka pada tab mencakup seluruh temuan periode ini.
+                </DetailNote>
+              )}
               {fixedCount > 0 && (
                 <DetailNote>
-                  {fixedCount} dari {locations.length} temuan sudah dihapus di commit sesudahnya,
+                  {fixedCount} dari {fixedCounts.all} temuan sudah dihapus di commit sesudahnya,
                   jadi tidak perlu dikerjakan lagi.{' '}
                   {days > 0
                     ? `Angkanya tetap ikut dihitung sampai commit asal berumur lebih dari ${days} hari.`
                     : 'Angkanya tetap ikut dihitung selama commit asalnya masih ada di periode ini.'}
                 </DetailNote>
               )}
-              {groupByProject(locations).map((group) => (
+              {groupByProject(visibleLocations).map((group) => (
                 <div key={group.project || 'lain'}>
                   <DetailProjectHeading
                     project={group.project}
                     count={group.items.length}
-                    prompt={promptFor(
-                      group.project,
-                      group.items.map((location) => `${location.path}:${location.line}`),
-                    )}
+                    prompt={
+                      fixedFilter === 'fixed' ? null : promptFor(group.project)
+                    }
                   />
                   <ul className='space-y-1.5'>
                     {[...group.items]

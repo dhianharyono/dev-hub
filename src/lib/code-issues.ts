@@ -25,6 +25,15 @@ export const ISSUE_KEYS = [
 
 export type IssueKey = (typeof ISSUE_KEYS)[number];
 
+/**
+ * Bit penanda isu per baris tambahan. Urutannya mengikuti `ISSUE_KEYS` dan
+ * tidak boleh diubah: digit mask tersimpan di `gl_commit_files.issue_masks`,
+ * jadi menggeser urutan akan membuat data lama salah baca.
+ */
+export const ISSUE_MASK_BITS = Object.fromEntries(
+  ISSUE_KEYS.map((key, index) => [key, 1 << index]),
+) as Record<IssueKey, number>;
+
 export interface IssueCounts {
   secret: number;
   sqlString: number;
@@ -52,6 +61,12 @@ export interface AfterFixTally {
   /** false bila angkanya hanya perkiraan untuk jenis temuan itu. */
   exact: Record<IssueKey, boolean>;
   byLanguage: Record<string, { after: IssueCounts; exact: boolean; lines: number }>;
+}
+
+/** Hasil pindai satu file beserta bit penanda isu per baris masukan. */
+export interface IssueScanResult extends IssueBundle {
+  /** Bitmask isu untuk tiap baris pada `lines`, urutannya sama. */
+  masks: number[];
 }
 
 /** Satu temuan: nomor baris di daftar baris tambahan file ini + cuplikan singkat. */
@@ -208,8 +223,21 @@ function isDuplicateCandidate(line: string): boolean {
  * prefiks `+` dari patch diff.
  */
 export function scanAddedLines(path: string, lines: string[]): IssueBundle {
+  const result = scanAddedLinesDetailed(path, lines);
+  return result.loc
+    ? { lines: result.lines, counts: result.counts, loc: result.loc }
+    : { lines: result.lines, counts: result.counts };
+}
+
+/**
+ * Versi rinci dari `scanAddedLines`: selain jumlah dan lokasi (maksimal 20),
+ * mengembalikan bitmask isu untuk SETIAP baris masukan. Mask inilah yang
+ * membuat hitungan "sisa isu" bisa pasti, karena tidak lagi terpotong 20 lokasi.
+ */
+export function scanAddedLinesDetailed(path: string, lines: string[]): IssueScanResult {
   const counts: IssueCounts = { ...EMPTY_COUNTS };
-  if (!CODE_RE.test(path)) return { lines: 0, counts };
+  const masks = new Array<number>(lines.length).fill(0);
+  if (!CODE_RE.test(path)) return { lines: 0, counts, masks };
 
   const isTs = TS_RE.test(path);
   const isSqlFile = SQL_FILE_RE.test(path);
@@ -218,6 +246,7 @@ export function scanAddedLines(path: string, lines: string[]): IssueBundle {
   const loc: Partial<Record<IssueKey, IssueLocation[]>> = {};
 
   const addLoc = (key: IssueKey, index: number, line: string) => {
+    masks[index] |= ISSUE_MASK_BITS[key];
     const list = (loc[key] ??= []);
     if (list.length >= MAX_LOCATIONS_PER_KEY) return;
     const snippet = line.trim();
@@ -287,7 +316,9 @@ export function scanAddedLines(path: string, lines: string[]): IssueBundle {
     }
   }
 
-  return Object.keys(loc).length ? { lines: lines.length, counts, loc } : { lines: lines.length, counts };
+  return Object.keys(loc).length
+    ? { lines: lines.length, counts, loc, masks }
+    : { lines: lines.length, counts, masks };
 }
 
 export function addBundles(a: IssueBundle, b: IssueBundle): IssueBundle {
@@ -365,6 +396,8 @@ export interface IssueLocationDetail {
   authoredAt: string;
   line: number;
   snippet: string;
+  /** Jenis isu asal lokasi, dipakai saat menghitung status perbaikan. */
+  key?: IssueKey;
   /** Path project GitLab asal temuan. */
   project?: string | null;
 }
@@ -391,6 +424,7 @@ export function collectIssueLocations(
         authoredAt: row.authoredAt,
         line: item.line,
         snippet: item.snippet,
+        key,
         project: row.project ?? null,
       });
     }
