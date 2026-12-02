@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ExternalLink, Loader2, Wand2 } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ExternalLink, Loader2, Wand2 } from 'lucide-react';
 import { Select } from '@/components/Select';
 import {
   RELEASE_TARGETS,
@@ -33,6 +33,7 @@ interface DeploymentFormStepProps {
   memberName: string;
   formUrl: string;
   onBack: () => void;
+  onFinish?: () => void;
 }
 
 interface AutofillResponse {
@@ -328,6 +329,7 @@ export function DeploymentFormStep({
   memberName,
   formUrl,
   onBack,
+  onFinish,
 }: DeploymentFormStepProps) {
   const [input, setInput] = useState<DeploymentFormInput>(() =>
     initialInput(form, created, memberName),
@@ -990,6 +992,17 @@ export function DeploymentFormStep({
               )}
               {filling ? 'Mengisi form...' : 'Buka & Isi Form di Browser'}
             </button>
+            {onFinish && (
+              <button
+                type='button'
+                className='btn'
+                onClick={onFinish}
+                title='Kosongkan form dan kembali ke langkah 1'
+              >
+                <CheckCircle2 size={16} />
+                Selesai
+              </button>
+            )}
           </div>
         </div>
         {!formUrl && (

@@ -30,6 +30,13 @@ function initialForm(): ReleaseStoryForm {
   };
 }
 
+function initialTasks(): DeploymentTask[] {
+  return [
+    makeDeploymentTask('[FE] Deployment', true),
+    makeDeploymentTask('[BE] Deployment', true),
+  ];
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -47,10 +54,7 @@ export function ReleaseNoteWorkspace() {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState<ReleaseStoryForm>(initialForm);
   const [subjectTouched, setSubjectTouched] = useState(false);
-  const [tasks, setTasks] = useState<DeploymentTask[]>(() => [
-    makeDeploymentTask('[FE] Deployment', true),
-    makeDeploymentTask('[BE] Deployment', true),
-  ]);
+  const [tasks, setTasks] = useState<DeploymentTask[]>(initialTasks);
   const [options, setOptions] = useState<ReleaseOptions | null>(null);
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState<string | null>(null);
@@ -252,6 +256,17 @@ export function ReleaseNoteWorkspace() {
     }
   }
 
+  function finish() {
+    setStep(1);
+    setForm(initialForm());
+    setSubjectTouched(false);
+    setTasks(initialTasks());
+    setCreated(null);
+    setError(null);
+    void loadOptions();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   return (
     <>
       <ReleaseStepper
@@ -315,6 +330,7 @@ export function ReleaseNoteWorkspace() {
             setError(null);
             setStep(2);
           }}
+          onFinish={finish}
         />
       )}
     </>
