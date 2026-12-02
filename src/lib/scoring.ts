@@ -210,6 +210,10 @@ export interface StaticIssueRow {
   status: IssueSeverity;
   statusLabel: "Kritis" | "Perhatian" | "Baik";
   penalty: number;
+  /** Perkiraan jumlah temuan setelah yang sudah dihapus dikeluarkan. */
+  countAfter: number;
+  /** false bila `countAfter` hanya perkiraan karena tidak semua baris terlacak. */
+  countAfterExact: boolean;
 }
 
 export interface SkillExample {
@@ -223,6 +227,10 @@ export interface LanguageSkill {
   commits: number;
   intensity: "Intensif" | "Aktif" | "Dasar";
   score: number | null;
+  /** Perkiraan skor bila temuan yang sudah dihapus dikeluarkan. */
+  scoreAfter: number | null;
+  /** false bila `scoreAfter` memakai perkiraan jumlah temuan. */
+  scoreAfterExact: boolean;
   findings: number;
 }
 
@@ -284,6 +292,8 @@ export interface ScoreAction {
   title: string;
   detail: string;
   steps: string[];
+  /** Jenis temuan tiap langkah, sejajar dengan `steps`; null untuk langkah umum. */
+  stepIssues?: (IssueKey | null)[];
   note?: string;
   points: number;
 }
@@ -713,14 +723,20 @@ function buildActions(
   const skillIssues = [...skillDetail.issues]
     .filter((issue) => issue.count > 0)
     .sort((a, b) => b.penalty - a.penalty || b.count - a.count);
-  const skillSteps = skillIssues
-    .map((issue) => issueSteps[issue.key]?.())
-    .filter((step): step is string => Boolean(step))
+  const skillStepEntries = skillIssues
+    .map((issue) => {
+      const text = issueSteps[issue.key]?.();
+      return text ? { text, key: issue.key } : null;
+    })
+    .filter((entry): entry is { text: string; key: IssueKey } => entry !== null)
     .slice(0, 4);
+  const skillSteps = skillStepEntries.map((entry) => entry.text);
+  const skillStepIssues: (IssueKey | null)[] = skillStepEntries.map((entry) => entry.key);
   if (skillSteps.length < 4 && evidence.testPct < 30) {
     skillSteps.push(
       `Tambah kode tes: porsi sekarang ${fmtId(evidence.testPct)}%, bonus penuh di ≥30%.`,
     );
+    skillStepIssues.push(null);
   }
 
   const topRepeated = repeatedFiles[0];
@@ -754,7 +770,10 @@ function buildActions(
   const unmergedPct = Math.max(0, Math.round((100 - evidence.releaseReachPct) * 10) / 10);
   const masterFactor = STAGE_POINTS.master / STAGE_POINTS.develop;
 
-  const copy: Record<ComponentKey, { title: string; detail: string; steps: string[]; note?: string }> = {
+  const copy: Record<
+    ComponentKey,
+    { title: string; detail: string; steps: string[]; stepIssues?: (IssueKey | null)[]; note?: string }
+  > = {
     productivity: {
       title: "Produktivitas: pertahankan ritme commit dan MR",
       detail: `${withTarget("productivity")} — ${fmtId(evidence.commitsPerMonth)} commit/bln, ${fmtId(evidence.linesPerMonth)} baris/bln, ${fmtId(evidence.mergedMrsPerMonth)} MR merged/bln, ${fmtId(evidence.activeWorkdayRatio)}% hari aktif.`,
@@ -775,6 +794,7 @@ function buildActions(
           : " (target ≥30% untuk bonus +3)"
       }.`,
       steps: skillSteps,
+      stepIssues: skillStepIssues,
     },
     collaboration: {
       title: "Kolaborasi: review MR rekan dan buat MR sendiri",
@@ -830,6 +850,7 @@ function buildActions(
       title: copy[entry.component.key].title,
       detail: copy[entry.component.key].detail,
       steps: copy[entry.component.key].steps,
+      stepIssues: copy[entry.component.key].stepIssues,
       note: copy[entry.component.key].note,
       points: entry.points,
     }));
@@ -881,7 +902,7 @@ function buildSkillDetail(files: ScoreFile[], testPct: number): SkillDetail {
           count,
           per100: Math.round(per100(count, total.lines) * 100) / 100,
           status,
-          statusLabel: status === "critical" ? "Kritis" : status === "warn" ? "Perhatian" : "Baik",
+          statusLabel: statusLabelOf(status),
           penalty: round1(
             key === "secret"
               ? count > 0
@@ -889,6 +910,9 @@ function buildSkillDetail(files: ScoreFile[], testPct: number): SkillDetail {
                 : 0
               : staticPenalty({ ...emptyBundle().counts, [key]: count }, total.lines),
           ),
+          // Diisi ulang dari riwayat commit setelah skor selesai dihitung.
+          countAfter: count,
+          countAfterExact: false,
         };
       })
     : [];
@@ -903,6 +927,9 @@ function buildSkillDetail(files: ScoreFile[], testPct: number): SkillDetail {
         commits: bucket.commits.size,
         intensity: bucket.lines >= 3000 ? "Intensif" : bucket.lines >= 800 ? "Aktif" : "Dasar",
         score: bucket.lines >= 30 ? Math.round(score) : null,
+        // Diisi ulang dari riwayat commit setelah skor selesai dihitung.
+        scoreAfter: bucket.lines >= 30 ? Math.round(score) : null,
+        scoreAfterExact: false,
         findings: ISSUE_KEYS.reduce((sum, key) => sum + bucket.bundle.counts[key], 0),
       };
     })
@@ -928,6 +955,12 @@ function isTestPath(path: string): boolean {
     /\.(test|spec)\.[a-z0-9]+$/.test(p) ||
     p.endsWith(".snap")
   );
+}
+
+function statusLabelOf(status: IssueSeverity): "Kritis" | "Perhatian" | "Baik" {
+  if (status === "critical") return "Kritis";
+  if (status === "warn") return "Perhatian";
+  return "Baik";
 }
 
 const CONVENTIONAL_RE =

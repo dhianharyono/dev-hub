@@ -28,11 +28,26 @@ export interface DetailLocation {
   snippet: string;
   sha: string;
   authoredAt: string;
+  /** Path project GitLab asal temuan, mis. `grup/repo`. */
+  project?: string | null;
+  /** ID project GitLab, dipakai melacak riwayat baris. */
+  projectId?: number;
+}
+
+/** Lokasi temuan yang sudah dicek riwayat perbaikannya. */
+export interface LanguageLocation extends DetailLocation {
+  /** `fixed` bila baris sudah dihapus commit sesudahnya. */
+  state?: "open" | "fixed";
+  fixedAt?: string | null;
+  /** Tanggal temuan keluar dari jendela periode. */
+  expiresAt?: string | null;
 }
 
 export interface DetailFileCount {
   path: string;
   count: number;
+  /** Path project GitLab asal file. */
+  project?: string | null;
 }
 
 export interface LanguageFinding {
@@ -44,7 +59,7 @@ export interface LanguageFinding {
   statusLabel: "Kritis" | "Perhatian" | "Baik";
   penalty: number;
   files: DetailFileCount[];
-  locations: DetailLocation[];
+  locations: LanguageLocation[];
 }
 
 export interface LanguageDetail {
@@ -57,9 +72,11 @@ export interface LanguageDetail {
 
 export interface LanguageDetailRow {
   sha: string;
+  projectId?: number;
   path: string;
   authoredAt: string;
   issuesJson: string | null;
+  project?: string | null;
 }
 
 export function statusLabelOf(status: IssueSeverity): "Kritis" | "Perhatian" | "Baik" {
@@ -76,7 +93,7 @@ export function buildLanguageDetail(
   const totals: IssueCounts = { ...EMPTY_COUNTS };
   const commits = new Set<string>();
   let lines = 0;
-  const filesByKey = new Map<IssueKey, Map<string, number>>();
+  const filesByKey = new Map<IssueKey, Map<string, DetailFileCount>>();
   const locationsByKey = new Map<IssueKey, DetailLocation[]>();
 
   for (const row of rows) {
@@ -91,8 +108,15 @@ export function buildLanguageDetail(
       if (!count) continue;
       totals[key] += count;
 
-      const files = filesByKey.get(key) ?? new Map<string, number>();
-      files.set(row.path, (files.get(row.path) ?? 0) + count);
+      // File dengan path sama di project berbeda dihitung terpisah.
+      const fileKey = `${row.project ?? ''}|${row.path}`;
+      const files = filesByKey.get(key) ?? new Map<string, DetailFileCount>();
+      const previous = files.get(fileKey);
+      files.set(fileKey, {
+        path: row.path,
+        project: row.project ?? null,
+        count: (previous?.count ?? 0) + count,
+      });
       filesByKey.set(key, files);
 
       const locations = bundle.loc?.[key];
@@ -106,6 +130,8 @@ export function buildLanguageDetail(
           snippet: item.snippet,
           sha: row.sha,
           authoredAt: row.authoredAt,
+          project: row.project ?? null,
+          projectId: row.projectId,
         });
       }
       locationsByKey.set(key, list);
@@ -116,8 +142,7 @@ export function buildLanguageDetail(
     const count = totals[key];
     if (!count) return null;
     const status = severityOf(key, count, lines);
-    const files = [...(filesByKey.get(key) ?? new Map<string, number>()).entries()]
-      .map(([path, value]) => ({ path, count: value }))
+    const files = [...(filesByKey.get(key) ?? new Map<string, DetailFileCount>()).values()]
       .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
       .slice(0, MAX_DETAIL_FILES);
     return {
@@ -150,12 +175,16 @@ export interface RecurringFileDetail {
   path: string;
   count: number;
   avgLines?: number;
+  /** Path project GitLab asal file. */
+  project?: string | null;
 }
 
 export interface RecurringCommitDetail {
   sha: string;
   title: string;
   authoredAt: string;
+  /** Path project GitLab asal commit. */
+  project?: string | null;
 }
 
 export interface RecurringDetail {
@@ -168,6 +197,7 @@ interface DetailCommitRow {
   sha: string;
   title: string;
   authored_at: string;
+  project?: string | null;
 }
 
 function commitDetails(
@@ -182,6 +212,7 @@ function commitDetails(
       sha: commit.sha,
       title: commit.title,
       authoredAt: commit.authored_at,
+      project: commit.project ?? null,
     }));
 }
 
@@ -194,6 +225,19 @@ export function buildRecurringDetail(
   rework: ReworkAnalysis,
   commits: DetailCommitRow[],
 ): RecurringDetail {
+  const projectBySha = new Map<string, string | null>();
+  for (const commit of commits) {
+    projectBySha.set(commit.sha, commit.project ?? null);
+  }
+  /** Project asal file diturunkan dari commit yang menyentuhnya. */
+  const projectOfShas = (shas: string[] | undefined): string | null => {
+    for (const sha of shas ?? []) {
+      const project = projectBySha.get(sha);
+      if (project) return project;
+    }
+    return null;
+  };
+
   if (key === "revert") {
     return {
       key,
@@ -206,6 +250,7 @@ export function buildRecurringDetail(
           sha: commit.sha,
           title: commit.title,
           authoredAt: commit.authored_at,
+          project: projectBySha.get(commit.sha) ?? null,
         })),
     };
   }
@@ -217,6 +262,7 @@ export function buildRecurringDetail(
         path: file.path,
         count: file.fixCount,
         avgLines: file.avgLines,
+        project: projectOfShas(file.shas),
       }));
     const repeatShas = new Set(
       rework.repeatedFixFiles.flatMap((file) => file.shas ?? []),
@@ -227,7 +273,11 @@ export function buildRecurringDetail(
   const evidence = key === "fixOnFix" ? rework.fixOnFixFiles : rework.backAndForthFiles;
   const files = evidence
     .slice(0, MAX_DETAIL_FILES * 2)
-    .map((file) => ({ path: file.path, count: file.count }));
+    .map((file) => ({
+      path: file.path,
+      count: file.count,
+      project: projectOfShas(file.shas),
+    }));
   const shas = new Set(evidence.flatMap((file) => file.shas));
   return { key, files, commits: commitDetails(shas, commits) };
 }
@@ -237,6 +287,8 @@ export interface HotspotCommitDetail {
   title: string;
   authoredAt: string;
   isFix: boolean;
+  /** Path project GitLab asal commit. */
+  project?: string | null;
 }
 
 export interface HotspotDetail {
@@ -246,7 +298,13 @@ export interface HotspotDetail {
 
 export function buildHotspotDetail(
   path: string,
-  rows: { sha: string; title: string; authored_at: string; is_fix: number }[],
+  rows: {
+    sha: string;
+    title: string;
+    authored_at: string;
+    is_fix: number;
+    project?: string | null;
+  }[],
 ): HotspotDetail {
   return {
     path,
@@ -259,6 +317,7 @@ export function buildHotspotDetail(
         title: row.title,
         authoredAt: row.authored_at,
         isFix: Boolean(row.is_fix),
+        project: row.project ?? null,
       })),
   };
 }

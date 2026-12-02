@@ -46,6 +46,14 @@ export interface IssueBundle {
   loc?: Partial<Record<IssueKey, IssueLocation[]>>;
 }
 
+/** Ringkasan temuan setelah baris yang sudah dihapus dikeluarkan. */
+export interface AfterFixTally {
+  totals: IssueCounts;
+  /** false bila angkanya hanya perkiraan untuk jenis temuan itu. */
+  exact: Record<IssueKey, boolean>;
+  byLanguage: Record<string, { after: IssueCounts; exact: boolean; lines: number }>;
+}
+
 /** Satu temuan: nomor baris di daftar baris tambahan file ini + cuplikan singkat. */
 export interface IssueLocation {
   line: number;
@@ -346,6 +354,8 @@ export interface IssueLocationRow {
   path: string;
   authoredAt: string;
   issuesJson: string | null;
+  /** Path project GitLab asal file, mis. `grup/repo`. */
+  project?: string | null;
 }
 
 export interface IssueLocationDetail {
@@ -355,6 +365,8 @@ export interface IssueLocationDetail {
   authoredAt: string;
   line: number;
   snippet: string;
+  /** Path project GitLab asal temuan. */
+  project?: string | null;
 }
 
 /**
@@ -379,6 +391,7 @@ export function collectIssueLocations(
         authoredAt: row.authoredAt,
         line: item.line,
         snippet: item.snippet,
+        project: row.project ?? null,
       });
     }
   }

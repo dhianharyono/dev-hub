@@ -1,11 +1,14 @@
 import "server-only";
 import { db } from "./db";
 import { getSettings, splitList } from "./settings";
-import { collectIssueLocations, type IssueKey } from "./code-issues";
+import { collectIssueLocations, type IssueKey, type IssueLocationDetail } from "./code-issues";
+import { expiryOf, lineHash, resolveFixState, type LineEvent } from "./issue-fixed";
+import { applyAfterFix } from "./skill-after-fix";
 import {
   buildHotspotDetail,
   buildLanguageDetail,
   buildRecurringDetail,
+  type LanguageDetailRow,
   type RecurringKey,
 } from "./card-detail";
 
@@ -351,8 +354,11 @@ export function loadScorecard(days: number, endDate = new Date()) {
     peakHour: hourly.indexOf(Math.max(...hourly)),
   };
 
+  const card = computeScorecard({ start, end, commits, mrs, events, files, reaches, reviews });
+
   return {
-    ...computeScorecard({ start, end, commits, mrs, events, files, reaches, reviews }),
+    ...card,
+    skill: applyAfterFix(card.skill, files, commits),
     user,
     worklife,
   };
@@ -413,18 +419,46 @@ export function loadLanguageDetail(language: string, days: number, endDate = new
   const { d, startIso, endIso, identity, params } = detailContext(days, endDate);
   const rows = d
     .prepare(
-      `SELECT f.sha, f.path, c.authored_at AS authoredAt, f.issues_json AS issuesJson
+      `SELECT f.sha, f.project_id AS projectId, f.path, c.authored_at AS authoredAt,
+              f.issues_json AS issuesJson, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
+       LEFT JOIN gl_projects p ON p.id = f.project_id
        WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
-    .all(startIso, endIso, ...params) as unknown as {
-    sha: string;
-    path: string;
-    authoredAt: string;
-    issuesJson: string | null;
-  }[];
-  return buildLanguageDetail(language, rows);
+    .all(startIso, endIso, ...params) as unknown as LanguageDetailRow[];
+
+  const detail = buildLanguageDetail(language, rows);
+  const states = attachFixState(
+    detail.findings.flatMap((finding) =>
+      finding.locations.map((location) => ({
+        sha: location.sha,
+        projectId: location.projectId ?? 0,
+        path: location.path,
+        authoredAt: location.authoredAt,
+        line: location.line,
+        snippet: location.snippet,
+        project: location.project,
+      })),
+    ),
+    days,
+  );
+  const stateByKey = new Map(
+    states.map((state) => [
+      `${state.sha}:${state.path}:${state.line}`,
+      { state: state.state, fixedAt: state.fixedAt, expiresAt: state.expiresAt },
+    ]),
+  );
+  return {
+    ...detail,
+    findings: detail.findings.map((finding) => ({
+      ...finding,
+      locations: finding.locations.map((location) => ({
+        ...location,
+        ...(stateByKey.get(`${location.sha}:${location.path}:${location.line}`) ?? {}),
+      })),
+    })),
+  };
 }
 
 /** File + contoh commit untuk satu isu berulang. */
@@ -436,12 +470,16 @@ export function loadRecurringDetail(
   const { d, startIso, endIso, identity, params } = detailContext(days, endDate);
   const commits = d
     .prepare(
-      `SELECT c.sha, c.project_id, c.authored_at, c.title, c.is_fix, c.adj_additions, c.adj_deletions
+      `SELECT c.sha, c.project_id, c.authored_at, c.title, c.is_fix, c.adj_additions,
+              c.adj_deletions, p.path AS project
        FROM gl_commits c
+       LEFT JOIN gl_projects p ON p.id = c.project_id
        WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
        ORDER BY c.authored_at`,
     )
-    .all(startIso, endIso, ...params) as unknown as ScoreCommit[];
+    .all(startIso, endIso, ...params) as unknown as (ScoreCommit & {
+    project: string | null;
+  })[];
 
   const files = d
     .prepare(
@@ -459,8 +497,9 @@ export function loadHotspotDetail(path: string, days: number, endDate = new Date
   const { d, startIso, endIso, identity, params } = detailContext(days, endDate);
   const rows = d
     .prepare(
-      `SELECT c.sha, c.title, c.authored_at, c.is_fix
+      `SELECT c.sha, c.title, c.authored_at, c.is_fix, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
+       LEFT JOIN gl_projects p ON p.id = c.project_id
        WHERE f.path = ? AND c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
@@ -469,8 +508,91 @@ export function loadHotspotDetail(path: string, days: number, endDate = new Date
     title: string;
     authored_at: string;
     is_fix: number;
+    project: string | null;
   }[];
   return buildHotspotDetail(path, rows);
+}
+
+export interface IssueLocationState extends IssueLocationDetail {
+  /** `fixed` bila baris sudah dihapus commit sesudahnya. */
+  state: "open" | "fixed";
+  /** Waktu commit yang menghapus baris, ISO. */
+  fixedAt: string | null;
+  /** Tanggal temuan keluar dari jendela periode, ISO; null untuk periode tahunan. */
+  expiresAt: string | null;
+}
+
+/** Riwayat tambah/hapus per file untuk beberapa pasangan project+path. */
+function fileLineHistory(pairs: { projectId: number; path: string }[]): Map<string, LineEvent[]> {
+  const out = new Map<string, LineEvent[]>();
+  if (!pairs.length) return out;
+  const clauses: string[] = [];
+  const params: (string | number)[] = [];
+  for (const pair of pairs) {
+    clauses.push("(f.project_id = ? AND f.path = ?)");
+    params.push(pair.projectId, pair.path);
+  }
+  const rows = db()
+    .prepare(
+      `SELECT f.project_id AS projectId, f.path, c.authored_at AS at,
+              f.added_hashes AS addedHashes, f.deleted_hashes AS deletedHashes
+       FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
+       WHERE c.is_merge = 0 AND (${clauses.join(" OR ")})
+       ORDER BY c.authored_at`,
+    )
+    .all(...params) as unknown as {
+    projectId: number;
+    path: string;
+    at: string;
+    addedHashes: string | null;
+    deletedHashes: string | null;
+  }[];
+  for (const row of rows) {
+    const list = out.get(`${row.projectId}:${row.path}`) ?? [];
+    list.push({
+      at: row.at,
+      added: parseHashList(row.addedHashes),
+      deleted: parseHashList(row.deletedHashes),
+    });
+    out.set(`${row.projectId}:${row.path}`, list);
+  }
+  return out;
+}
+
+function parseHashList(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Tandai tiap lokasi temuan: masih ada atau sudah dihapus commit sesudahnya. */
+function attachFixState(
+  locations: IssueLocationDetail[],
+  days: number,
+): IssueLocationState[] {
+  const pairs = new Map<string, { projectId: number; path: string }>();
+  for (const location of locations) {
+    if (!location.projectId || !location.path) continue;
+    pairs.set(`${location.projectId}:${location.path}`, {
+      projectId: location.projectId,
+      path: location.path,
+    });
+  }
+  const history = fileLineHistory([...pairs.values()]);
+  return locations.map((location) => {
+    const events = history.get(`${location.projectId}:${location.path}`) ?? [];
+    const fix = resolveFixState(lineHash(location.snippet), events);
+    return {
+      ...location,
+      state: fix.state,
+      fixedAt: fix.fixedAt,
+      expiresAt: expiryOf(location.authoredAt, days),
+    };
+  });
 }
 
 /**
@@ -518,8 +640,10 @@ export function loadIssueLocations(key: IssueKey, days: number, endDate = new Da
 
   const rows = d
     .prepare(
-      `SELECT f.sha, f.project_id AS projectId, f.path, c.authored_at AS authoredAt, f.issues_json AS issuesJson
+      `SELECT f.sha, f.project_id AS projectId, f.path, c.authored_at AS authoredAt,
+              f.issues_json AS issuesJson, p.path AS project
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
+       LEFT JOIN gl_projects p ON p.id = f.project_id
        WHERE c.is_merge = 0 AND c.authored_at BETWEEN ? AND ? AND ${identity}
        ORDER BY c.authored_at DESC`,
     )
@@ -529,8 +653,9 @@ export function loadIssueLocations(key: IssueKey, days: number, endDate = new Da
     path: string;
     authoredAt: string;
     issuesJson: string | null;
+    project: string | null;
   }[];
 
   const locations = collectIssueLocations(key, rows, 50);
-  return { key, locations };
+  return { key, locations: attachFixState(locations, days) };
 }

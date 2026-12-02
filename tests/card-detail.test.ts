@@ -64,6 +64,47 @@ describe('Detail bahasa', () => {
     expect(nesting?.files[0].count).toBe(4);
   });
 
+  it('memisahkan file path sama dari project berbeda', () => {
+    const detail = buildLanguageDetail('TypeScript', [
+      {
+        sha: 'aaa',
+        path: 'src/lib/teman.ts',
+        authoredAt: '2026-05-01T00:00:00Z',
+        project: 'grup/repo-a',
+        issuesJson: JSON.stringify({
+          v: 2,
+          lines: 200,
+          counts: counts({ duplicate: 2 }),
+          loc: { duplicate: [{ line: 4, snippet: 'if (a)' }] },
+        }),
+      },
+      {
+        sha: 'bbb',
+        path: 'src/lib/teman.ts',
+        authoredAt: '2026-05-02T00:00:00Z',
+        project: 'grup/repo-b',
+        issuesJson: JSON.stringify({
+          v: 2,
+          lines: 100,
+          counts: counts({ duplicate: 3 }),
+          loc: { duplicate: [{ line: 9, snippet: 'if (b)' }] },
+        }),
+      },
+    ]);
+    const duplicate = detail.findings.find((finding) => finding.key === 'duplicate');
+    expect(duplicate?.files).toHaveLength(2);
+    expect(duplicate?.files.map((file) => [file.project, file.count])).toEqual(
+      expect.arrayContaining([
+        ['grup/repo-a', 2],
+        ['grup/repo-b', 3],
+      ]),
+    );
+    expect(duplicate?.locations.map((location) => location.project)).toEqual([
+      'grup/repo-a',
+      'grup/repo-b',
+    ]);
+  });
+
   it('mengurutkan temuan dari penalti terbesar dan memberi skor bahasa', () => {
     const detail = buildLanguageDetail('TypeScript', [
       {
@@ -104,6 +145,35 @@ describe('Detail isu berulang', () => {
     expect(detail.commits.map((commit) => commit.sha)).toEqual(['bbb', 'aaa']);
   });
 
+  it('membawa project dari commit ke file dan commit detail', () => {
+    const rework = emptyRework();
+    rework.repeatedFixFiles = [
+      {
+        path: 'src/app/page.tsx',
+        fixCount: 3,
+        avgLines: 9,
+        kind: 'perbaikan kecil rutin',
+        shas: ['aaa', 'bbb'],
+      },
+    ];
+    const detail = buildRecurringDetail('repeatedFix', rework, [
+      {
+        sha: 'aaa',
+        title: 'fix(ui): rapikan',
+        authored_at: '2026-05-01T00:00:00Z',
+        project: 'grup/repo-a',
+      },
+      {
+        sha: 'bbb',
+        title: 'fix(ui): rapikan lagi',
+        authored_at: '2026-05-03T00:00:00Z',
+        project: 'grup/repo-a',
+      },
+    ]);
+    expect(detail.files[0].project).toBe('grup/repo-a');
+    expect(detail.commits.every((commit) => commit.project === 'grup/repo-a')).toBe(true);
+  });
+
   it('memakai daftar revert saat isu revert dipilih', () => {
     const rework = emptyRework();
     rework.revertCommits = [
@@ -127,5 +197,6 @@ describe('Detail hotspot', () => {
     expect(detail.commits).toHaveLength(12);
     expect(detail.commits[0].sha).toBe('sha14');
     expect(detail.commits[0].isFix).toBe(false);
+    expect(detail.commits[0].project).toBeNull();
   });
 });
