@@ -131,6 +131,30 @@ function mapNote(n: GLNoteRaw): DiscussionNoteItem {
   };
 }
 
+export async function DELETE(req: Request) {
+  try {
+    const url = new URL(req.url);
+    const projectId = url.searchParams.get('projectId');
+    const mrIid = url.searchParams.get('mrIid');
+    const noteId = url.searchParams.get('noteId');
+
+    if (!projectId || !mrIid || !noteId) {
+      return NextResponse.json(
+        { ok: false, error: 'Parameter projectId, mrIid, dan noteId wajib disertakan.' },
+        { status: 400 },
+      );
+    }
+
+    await gl<void>(`/projects/${projectId}/merge_requests/${mrIid}/notes/${noteId}`, {
+      method: 'DELETE',
+    });
+
+    return NextResponse.json({ ok: true, deletedNoteId: Number(noteId) });
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
