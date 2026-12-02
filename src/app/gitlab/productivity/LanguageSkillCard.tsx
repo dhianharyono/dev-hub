@@ -4,7 +4,16 @@ import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
 import type { LanguageDetail } from '@/lib/card-detail';
 import type { LanguageSkill, Scorecard } from '@/lib/scoring';
-import { DetailCodeRow, DetailCountRow, DetailModal, DetailNote } from './DetailModal';
+import { buildIssuePrompt } from '@/lib/issue-prompt';
+import { fixedHint, fixedLabel } from './fixed-label';
+import {
+  DetailCodeRow,
+  DetailCountRow,
+  DetailModal,
+  DetailNote,
+  DetailProjectHeading,
+  groupByProject,
+} from './DetailModal';
 import { ScorePending } from './ScorePending';
 
 interface LanguageSkillCardProps {
@@ -45,6 +54,13 @@ const STATUS_STYLE: Record<'critical' | 'warn' | 'good', string> = {
 
 const fmt = (value: number) => value.toLocaleString('id-ID');
 
+function scoreAfterLabel(language: LanguageSkill): string {
+  if (language.scoreAfter === null) return '—';
+  return language.scoreAfterExact
+    ? String(language.scoreAfter)
+    : `≈ ${language.scoreAfter}`;
+}
+
 function shortPath(path: string): string {
   return path.replace(/^src\//, '');
 }
@@ -54,9 +70,13 @@ function recommendationOf(detail: LanguageDetail): string {
   if (top.length === 0) {
     return `Tidak ada temuan statis di file ${detail.language}. Pertahankan pola kode saat ini.`;
   }
-  const names = top.map((finding) => `${finding.label.toLowerCase()} (${fmt(finding.count)})`);
+  const names = top.map(
+    (finding) => `${finding.label.toLowerCase()} (${fmt(finding.count)})`,
+  );
   const worst = top[0].files[0];
-  const start = worst ? ` Mulai dari ${shortPath(worst.path)} (${fmt(worst.count)} temuan).` : '';
+  const start = worst
+    ? ` Mulai dari ${shortPath(worst.path)} (${fmt(worst.count)} temuan).`
+    : '';
   return `Fokus ke ${names.join(' dan ')} di file ${detail.language}.${start}`;
 }
 
@@ -72,6 +92,87 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
   const weakest = sortedLanguages.find(
     (language) => language.intensity !== 'Dasar' && language.score !== null,
   );
+  const explanation = selected
+    ? selected.score === null
+      ? `Skor ${selected.language} belum dihitung karena baris tambahan di bawah 30 baris.`
+      : `Skor ${selected.language} ${selected.score}/100. Penalti datang dari temuan statis di file ${selected.language}; semakin padat temuannya per 100 baris, semakin besar penaltinya.`
+    : '';
+  const action = detail ? recommendationOf(detail) : '';
+  const fixedLocationCount = detail
+    ? detail.findings.reduce(
+        (sum, finding) =>
+          sum +
+          finding.locations.filter((location) => location.state === 'fixed')
+            .length,
+        0,
+      )
+    : 0;
+  const totalLocationCount = detail
+    ? detail.findings.reduce(
+        (sum, finding) => sum + finding.locations.length,
+        0,
+      )
+    : 0;
+  const promptBase = selected
+    ? {
+        subject: `Profil skill bahasa ${selected.language}`,
+        periodDays: days,
+        explanation,
+        action,
+        stats: [
+          { label: 'Baris', value: fmt(selected.lines) },
+          { label: 'Commit', value: fmt(selected.commits) },
+          {
+            label: 'Skor',
+            value: selected.score === null ? '—' : String(selected.score),
+          },
+        ],
+      }
+    : null;
+  const evidenceByProject = new Map<string, string[]>();
+  if (detail) {
+    for (const group of groupByProject(
+      detail.findings.flatMap((finding) =>
+        finding.locations.length > 0
+          ? finding.locations.map((location) => ({
+              project: location.project,
+              text: `${finding.label}: ${location.path}:${location.line}`,
+            }))
+          : finding.files.map((file) => ({
+              project: file.project,
+              text: `${finding.label}: ${file.path} (${fmt(file.count)}×)`,
+            })),
+      ),
+    )) {
+      evidenceByProject.set(
+        group.project,
+        group.items.map((item) => item.text),
+      );
+    }
+  }
+  const promptFor = (project: string) =>
+    promptBase
+      ? buildIssuePrompt({
+          ...promptBase,
+          evidence: [{ project, items: evidenceByProject.get(project) ?? [] }],
+        })
+      : null;
+  // Satu tombol salin per project: taruh di heading pertama tempat project muncul.
+  const firstHeadingForProject = new Set<string>();
+  if (detail) {
+    const seenProjects = new Set<string>();
+    for (const finding of detail.findings) {
+      const rows =
+        finding.locations.length > 0
+          ? finding.locations.map((location) => ({ project: location.project }))
+          : finding.files.map((file) => ({ project: file.project }));
+      for (const group of groupByProject(rows)) {
+        if (seenProjects.has(group.project)) continue;
+        seenProjects.add(group.project);
+        firstHeadingForProject.add(`${finding.key}|${group.project}`);
+      }
+    }
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -84,7 +185,8 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
     fetch(`/api/gitlab/detail?${params.toString()}`)
       .then(async (response) => {
         const json = await response.json();
-        if (!response.ok) throw new Error(json.error || 'Gagal memuat detail bahasa');
+        if (!response.ok)
+          throw new Error(json.error || 'Gagal memuat detail bahasa');
         if (!ignore) setDetail(json as LanguageDetail);
       })
       .catch((e: Error) => {
@@ -106,7 +208,10 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
   };
 
   return (
-    <section className='card animate-fade-up h-full flex flex-col' aria-labelledby='language-skill-title'>
+    <section
+      className='card animate-fade-up h-full flex flex-col'
+      aria-labelledby='language-skill-title'
+    >
       <div className='card-title' id='language-skill-title'>
         <span>Profil Skill per Bahasa</span>
       </div>
@@ -116,7 +221,7 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
       ) : (
         <>
           <div className='overflow-x-auto'>
-            <table className='table'>
+            <table className='table [&_th]:!px-2.5 [&_td]:!px-2.5'>
               <thead>
                 <tr>
                   <th>Bahasa</th>
@@ -124,6 +229,12 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
                   <th className='num'>Commit</th>
                   <th>Intensitas</th>
                   <th className='num'>Skor</th>
+                  <th
+                    className='num'
+                    title='Perkiraan skor bila temuan yang sudah dihapus dikeluarkan'
+                  >
+                    Skor update
+                  </th>
                   <th className='text-right'>Aksi</th>
                 </tr>
               </thead>
@@ -133,7 +244,7 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
                   return (
                     <tr key={language.language}>
                       <td>
-                        <span className='inline-flex items-center gap-2 text-[12px]'>
+                        <span className='inline-flex items-center gap-2 whitespace-nowrap text-[12px]'>
                           <span className={`dot ${DOT[tone]}`} />
                           {language.language}
                         </span>
@@ -143,12 +254,19 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
                       </td>
                       <td className='num text-[12px]'>{language.commits}</td>
                       <td>
-                        <span className={`${INTENSITY_STYLE[language.intensity]} text-[10px]`}>
+                        <span
+                          className={`${INTENSITY_STYLE[language.intensity]} text-[10px]`}
+                        >
                           {language.intensity}
                         </span>
                       </td>
-                      <td className={`num text-[13px] font-extrabold ${language.score === null ? 'text-slate-400' : SCORE_TEXT[tone]}`}>
+                      <td
+                        className={`num text-[13px] font-extrabold ${language.score === null ? 'text-slate-400' : SCORE_TEXT[tone]}`}
+                      >
                         {language.score ?? '—'}
+                      </td>
+                      <td className='num text-[13px] font-extrabold text-emerald-700'>
+                        {scoreAfterLabel(language)}
                       </td>
                       <td className='text-right'>
                         <button
@@ -172,8 +290,12 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
             {weakest
               ? `${weakest.language} adalah titik terlemah (${weakest.score}). Perbaikan statis di bahasa itu memberi efek terbesar ke Skill Kode. `
               : ''}
-            Intensif ≥3.000 baris, Aktif ≥800, Dasar di bawahnya. {scannedFiles.toLocaleString('id-ID')} file /{' '}
+            Intensif ≥3.000 baris, Aktif ≥800, Dasar di bawahnya.{' '}
+            {scannedFiles.toLocaleString('id-ID')} file /{' '}
             {scannedLines.toLocaleString('id-ID')} baris dipindai ({coverage}%).
+            Kolom skor setelah perbaikan mengeluarkan temuan yang barisnya sudah
+            dihapus commit berikutnya; angka bertanda ≈ hanya perkiraan karena
+            temuannya lebih banyak dari lokasi yang tersimpan.
           </p>
         </>
       )}
@@ -184,77 +306,140 @@ export function LanguageSkillCard({ card, days }: LanguageSkillCardProps) {
         title={selected?.language ?? ''}
         badge={
           selected ? (
-            <span className={`${INTENSITY_STYLE[selected.intensity]} text-[10px]`}>
+            <span
+              className={`${INTENSITY_STYLE[selected.intensity]} text-[10px]`}
+            >
               {selected.intensity}
             </span>
           ) : null
         }
-        explanation={
-          selected
-            ? selected.score === null
-              ? `Skor ${selected.language} belum dihitung karena baris tambahan di bawah 30 baris.`
-              : `Skor ${selected.language} ${selected.score}/100. Penalti datang dari temuan statis di file ${selected.language}; semakin padat temuannya per 100 baris, semakin besar penaltinya.`
-            : ''
-        }
+        explanation={explanation}
         stats={
           selected
             ? [
                 { label: 'Baris', value: fmt(selected.lines) },
                 { label: 'Commit', value: fmt(selected.commits) },
-                { label: 'Skor', value: selected.score === null ? '—' : String(selected.score) },
+                {
+                  label: 'Skor',
+                  value: selected.score === null ? '—' : String(selected.score),
+                },
               ]
             : []
         }
         listTitle='Temuan yang menekan skor'
         loading={loading}
         error={error}
-        action={detail ? recommendationOf(detail) : ''}
+        action={action}
       >
         {detail &&
           (detail.findings.length === 0 ? (
-            <DetailNote>Tidak ada temuan statis pada file bahasa ini.</DetailNote>
+            <DetailNote>
+              Tidak ada temuan statis pada file bahasa ini.
+            </DetailNote>
           ) : (
-            <ul className='space-y-2'>
-              {detail.findings.map((finding) => (
-                <li key={finding.key} className='rounded-md border border-border bg-surface-subtle px-2.5 py-2'>
-                  <div className='flex items-center justify-between gap-2'>
-                    <span className='text-[12px] font-semibold text-slate-text'>
-                      {finding.label}
-                    </span>
-                    <span className={`badge ${STATUS_STYLE[finding.status]} text-[10px]`}>
-                      {finding.statusLabel}
-                    </span>
-                  </div>
-                  <div className='mt-0.5 text-[10.5px] text-slate-400'>
-                    {fmt(finding.count)} temuan · {finding.per100}/100 baris · penalti −
-                    {finding.penalty.toLocaleString('id-ID')}
-                  </div>
-                  {finding.locations.length > 0 ? (
-                    <ul className='mt-1.5 space-y-1'>
-                      {finding.locations.map((location) => (
-                        <DetailCodeRow
-                          key={`${finding.key}:${location.sha}:${location.path}:${location.line}`}
-                          path={location.path}
-                          line={location.line}
-                          snippet={location.snippet}
-                        />
-                      ))}
-                    </ul>
-                  ) : finding.files.length > 0 ? (
-                    <ul className='mt-1.5 space-y-1'>
-                      {finding.files.map((file) => (
-                        <DetailCountRow
-                          key={file.path}
-                          label={shortPath(file.path)}
-                          value={`${fmt(file.count)}×`}
-                        />
-                      ))}
-                      <DetailNote>Lokasi baris menunggu pemindaian ulang.</DetailNote>
-                    </ul>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+            <div className='space-y-2'>
+              {fixedLocationCount > 0 && (
+                <DetailNote>
+                  {fixedLocationCount} dari {totalLocationCount} lokasi temuan
+                  yang ditampilkan sudah dihapus di commit sesudahnya, jadi
+                  tidak perlu dikerjakan lagi. Skor bahasa tetap memakai temuan
+                  periode ini sampai commit asalnya keluar dari rentang.
+                </DetailNote>
+              )}
+              <ul className='space-y-2'>
+                {detail.findings.map((finding) => (
+                  <li
+                    key={finding.key}
+                    className='rounded-md border border-border bg-surface-subtle px-2.5 py-2'
+                  >
+                    <div className='flex items-center justify-between gap-2'>
+                      <span className='text-[12px] font-semibold text-slate-text'>
+                        {finding.label}
+                      </span>
+                      <span
+                        className={`badge ${STATUS_STYLE[finding.status]} text-[10px]`}
+                      >
+                        {finding.statusLabel}
+                      </span>
+                    </div>
+                    <div className='mt-0.5 text-[10.5px] text-slate-400'>
+                      {fmt(finding.count)} temuan · {finding.per100}/100 baris ·
+                      penalti −{finding.penalty.toLocaleString('id-ID')}
+                    </div>
+                    {finding.locations.length > 0 ? (
+                      <div className='mt-1.5 space-y-1.5'>
+                        {groupByProject(finding.locations).map((group) => (
+                          <div key={group.project || 'lain'}>
+                            <DetailProjectHeading
+                              project={group.project}
+                              count={group.items.length}
+                              prompt={
+                                firstHeadingForProject.has(
+                                  `${finding.key}|${group.project}`,
+                                )
+                                  ? promptFor(group.project)
+                                  : null
+                              }
+                            />
+                            <ul className='space-y-1'>
+                              {group.items.map((location) => (
+                                <DetailCodeRow
+                                  key={`${finding.key}:${location.sha}:${location.path}:${location.line}`}
+                                  path={location.path}
+                                  line={location.line}
+                                  snippet={location.snippet}
+                                  fixed={location.state === 'fixed'}
+                                  note={
+                                    location.state === 'fixed'
+                                      ? fixedLabel(location)
+                                      : undefined
+                                  }
+                                  noteTitle={
+                                    location.state === 'fixed'
+                                      ? fixedHint(location)
+                                      : undefined
+                                  }
+                                />
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    ) : finding.files.length > 0 ? (
+                      <div className='mt-1.5 space-y-1.5'>
+                        {groupByProject(finding.files).map((group) => (
+                          <div key={group.project || 'lain'}>
+                            <DetailProjectHeading
+                              project={group.project}
+                              count={group.items.length}
+                              prompt={
+                                firstHeadingForProject.has(
+                                  `${finding.key}|${group.project}`,
+                                )
+                                  ? promptFor(group.project)
+                                  : null
+                              }
+                            />
+                            <ul className='space-y-1'>
+                              {group.items.map((file) => (
+                                <DetailCountRow
+                                  key={`${file.project ?? ''}:${file.path}`}
+                                  label={shortPath(file.path)}
+                                  value={`${fmt(file.count)}×`}
+                                />
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                        <DetailNote>
+                          Lokasi baris menunggu pemindaian ulang.
+                        </DetailNote>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
       </DetailModal>
     </section>

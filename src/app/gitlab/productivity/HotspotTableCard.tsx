@@ -4,7 +4,14 @@ import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
 import type { HotspotDetail } from '@/lib/card-detail';
 import type { HotspotFile, Scorecard } from '@/lib/scoring';
-import { DetailCommitRow, DetailModal, DetailNote } from './DetailModal';
+import { buildIssuePrompt } from '@/lib/issue-prompt';
+import {
+  DetailCommitRow,
+  DetailModal,
+  DetailNote,
+  DetailProjectHeading,
+  groupByProject,
+} from './DetailModal';
 import { ScorePending } from './ScorePending';
 
 interface HotspotTableCardProps {
@@ -40,6 +47,42 @@ export function HotspotTableCard({ card, days }: HotspotTableCardProps) {
   const sortedHotspots = [...card.hotspots].sort(
     (a, b) => b.selfReworkLines - a.selfReworkLines || b.commits - a.commits,
   );
+  const action = selected
+    ? `Refactor terarah dan selesaikan sekali jalan. Target self-rework <${REWORK_TARGET_PCT}% dari baris berubah (sekarang ${selected.selfReworkPct}%), dengan commit perbaikan yang tidak menumpuk.`
+    : '';
+  const promptBase = selected
+    ? {
+        subject: `Hotspot file ${selected.path}`,
+        periodDays: days,
+        explanation: `File ini menyumbang ${fmt(selected.selfReworkLines)} baris self-rework, ${selected.selfReworkPct}% dari ${fmt(selected.lines)} baris yang berubah. Baris yang diubah lagi dalam 21 hari membuat pekerjaan terasa maju-mundur.`,
+        action,
+        stats: [
+          { label: 'Commit', value: fmt(selected.commits) },
+          { label: 'Baris', value: fmt(selected.lines) },
+          {
+            label: 'Self-rework',
+            value: `${fmt(selected.selfReworkLines)} (${selected.selfReworkPct}%)`,
+          },
+          { label: 'Fix', value: `${fmt(selected.fixCommits)} commit` },
+        ],
+      }
+    : null;
+  const evidenceByProject = new Map<string, string[]>();
+  if (detail) {
+    for (const group of groupByProject(detail.commits)) {
+      evidenceByProject.set(
+        group.project,
+        group.items.map((commit) => `commit ${commit.sha.slice(0, 7)} ${commit.title}`),
+      );
+    }
+  }
+  const promptFor = (project: string) =>
+    promptBase
+      ? buildIssuePrompt({
+          ...promptBase,
+          evidence: [{ project, items: evidenceByProject.get(project) ?? [] }],
+        })
+      : null;
 
   useEffect(() => {
     if (!selected) return;
@@ -169,27 +212,34 @@ export function HotspotTableCard({ card, days }: HotspotTableCardProps) {
         listTitle='Commit yang menyentuh file ini'
         loading={loading}
         error={error}
-        action={
-          selected
-            ? `Refactor terarah dan selesaikan sekali jalan. Target self-rework <${REWORK_TARGET_PCT}% dari baris berubah (sekarang ${selected.selfReworkPct}%), dengan commit perbaikan yang tidak menumpuk.`
-            : ''
-        }
+        action={action}
       >
         {detail &&
           (detail.commits.length === 0 ? (
             <DetailNote>Tidak ada commit pada periode ini.</DetailNote>
           ) : (
-            <ul className='space-y-1'>
-              {detail.commits.map((commit) => (
-                <DetailCommitRow
-                  key={commit.sha}
-                  title={commit.title}
-                  sha={commit.sha}
-                  date={shortDate(commit.authoredAt)}
-                  hint={commit.isFix ? 'commit perbaikan' : undefined}
-                />
+            <div className='space-y-2'>
+              {groupByProject(detail.commits).map((group) => (
+                <div key={group.project || 'lain'}>
+                  <DetailProjectHeading
+                    project={group.project}
+                    count={group.items.length}
+                    prompt={promptFor(group.project)}
+                  />
+                  <ul className='space-y-1'>
+                    {group.items.map((commit) => (
+                      <DetailCommitRow
+                        key={commit.sha}
+                        title={commit.title}
+                        sha={commit.sha}
+                        date={shortDate(commit.authoredAt)}
+                        hint={commit.isFix ? 'commit perbaikan' : undefined}
+                      />
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           ))}
       </DetailModal>
     </section>

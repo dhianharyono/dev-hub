@@ -4,7 +4,15 @@ import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
 import type { IssueKey } from '@/lib/code-issues';
 import type { IssueSeverity, Scorecard, StaticIssueRow } from '@/lib/scoring';
-import { DetailCodeRow, DetailModal, DetailNote } from './DetailModal';
+import { buildIssuePrompt } from '@/lib/issue-prompt';
+import { fixedHint, fixedLabel } from './fixed-label';
+import {
+  DetailCodeRow,
+  DetailModal,
+  DetailNote,
+  DetailProjectHeading,
+  groupByProject,
+} from './DetailModal';
 import { ScorePending } from './ScorePending';
 
 interface StaticIssuesCardProps {
@@ -79,10 +87,19 @@ interface IssueLocationDetail {
   authoredAt: string;
   line: number;
   snippet: string;
+  project?: string | null;
+  state: 'open' | 'fixed';
+  fixedAt: string | null;
+  expiresAt: string | null;
 }
 
 function countLabel(issue: StaticIssueRow): string {
   return issue.count.toLocaleString('id-ID');
+}
+
+function afterCountLabel(issue: StaticIssueRow): string {
+  const value = issue.countAfter.toLocaleString('id-ID');
+  return issue.countAfterExact ? value : `≈ ${value}`;
 }
 
 function per100Label(value: number): string {
@@ -108,6 +125,22 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
   const sortedIssues = [...issues].sort(
     (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status],
   );
+  const fixedCount = locations.filter((location) => location.state === 'fixed').length;
+  const promptBase = selected
+    ? {
+        subject: `Isu statis: ${selected.label}`,
+        periodDays: days,
+        explanation: ISSUE_WHY[selected.key],
+        action: ISSUE_DO[selected.key],
+        stats: [
+          { label: 'Jumlah', value: countLabel(selected) },
+          { label: 'Per 100 baris', value: per100Label(selected.per100) },
+          { label: 'Status', value: selected.statusLabel },
+        ],
+      }
+    : null;
+  const promptFor = (project: string, items: string[]) =>
+    promptBase ? buildIssuePrompt({ ...promptBase, evidence: [{ project, items }] }) : null;
 
   const openIssue = (issue: StaticIssueRow) => {
     setSelected(issue);
@@ -152,7 +185,7 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
                 <tr>
                   <th>Isu</th>
                   <th className='num'>Jumlah</th>
-                  <th className='num'>Per 100 baris</th>
+                  <th className='num'>Sisa isu</th>
                   <th>Status</th>
                   <th className='text-right'>Aksi</th>
                 </tr>
@@ -167,8 +200,15 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
                       </span>
                     </td>
                     <td className='num text-[12px]'>{countLabel(issue)}</td>
-                    <td className='num text-[11.5px] text-slate-500'>
-                      {per100Label(issue.per100)}
+                    <td
+                      className='num text-[12px] text-slate-600'
+                      title={
+                        issue.countAfterExact
+                          ? `${issue.count - issue.countAfter} temuan sudah dihapus di commit sesudahnya.`
+                          : `Perkiraan: ${issue.count - issue.countAfter} temuan terlacak sudah dihapus, sebagian temuan tidak terlacak karena batas penyimpanan lokasi.`
+                      }
+                    >
+                      {afterCountLabel(issue)}
                     </td>
                     <td>
                       <span className={`badge ${STATUS_STYLE[issue.status]}`}>
@@ -192,11 +232,18 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
             </table>
           </div>
 
-          <p className='text-[10.5px] text-slate-400 mt-3 leading-relaxed'>
-            Sumber: pemindaian baris tambahan saat sinkron ({scannedLines.toLocaleString('id-ID')}{' '}
-            baris, {coverage}% file). Duplikasi hanya dihitung dalam file yang sama; duplikasi
-            lintas file dilewati. Status memakai ambang per 100 baris; secret dihitung absolut.
-          </p>
+          <ul className='mt-3 list-disc space-y-0.5 pl-4 text-[10.5px] text-slate-400 leading-relaxed marker:text-slate-300'>
+            <li>
+              Sumber: pemindaian baris tambahan saat sinkron ({scannedLines.toLocaleString('id-ID')}{' '}
+              baris, {coverage}% file).
+            </li>
+            <li>Duplikasi hanya dihitung dalam file yang sama; duplikasi lintas file dilewati.</li>
+            <li>Status memakai ambang per 100 baris; secret dihitung absolut.</li>
+            <li>
+              Sisa isu mengeluarkan temuan yang barisnya sudah dihapus commit berikutnya; angka
+              bertanda ≈ hanya perkiraan karena temuannya lebih banyak dari lokasi yang tersimpan.
+            </li>
+          </ul>
         </>
       )}
 
@@ -232,17 +279,50 @@ export function StaticIssuesCard({ card, days }: StaticIssuesCardProps) {
                 : 'Lokasi menunggu pemindaian ulang. Jalankan pemindaian ulang agar posisi temuan tersimpan.'}
             </DetailNote>
           ) : (
-            <ul className='space-y-1.5'>
-              {locations.map((location) => (
-                <DetailCodeRow
-                  key={`${location.sha}:${location.path}:${location.line}`}
-                  path={location.path}
-                  line={location.line}
-                  snippet={location.snippet}
-                  meta={`${location.sha.slice(0, 7)} · ${shortDate(location.authoredAt)}`}
-                />
+            <div className='space-y-2'>
+              {fixedCount > 0 && (
+                <DetailNote>
+                  {fixedCount} dari {locations.length} temuan sudah dihapus di commit sesudahnya,
+                  jadi tidak perlu dikerjakan lagi.{' '}
+                  {days > 0
+                    ? `Angkanya tetap ikut dihitung sampai commit asal berumur lebih dari ${days} hari.`
+                    : 'Angkanya tetap ikut dihitung selama commit asalnya masih ada di periode ini.'}
+                </DetailNote>
+              )}
+              {groupByProject(locations).map((group) => (
+                <div key={group.project || 'lain'}>
+                  <DetailProjectHeading
+                    project={group.project}
+                    count={group.items.length}
+                    prompt={promptFor(
+                      group.project,
+                      group.items.map((location) => `${location.path}:${location.line}`),
+                    )}
+                  />
+                  <ul className='space-y-1.5'>
+                    {[...group.items]
+                      .sort(
+                        (a, b) =>
+                          Number(a.state === 'fixed') - Number(b.state === 'fixed'),
+                      )
+                      .map((location) => (
+                        <DetailCodeRow
+                          key={`${location.sha}:${location.path}:${location.line}`}
+                          path={location.path}
+                          line={location.line}
+                          snippet={location.snippet}
+                          meta={`${location.sha.slice(0, 7)} · ${shortDate(location.authoredAt)}`}
+                          fixed={location.state === 'fixed'}
+                          note={location.state === 'fixed' ? fixedLabel(location) : undefined}
+                          noteTitle={
+                            location.state === 'fixed' ? fixedHint(location) : undefined
+                          }
+                        />
+                      ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           ))}
       </DetailModal>
     </section>

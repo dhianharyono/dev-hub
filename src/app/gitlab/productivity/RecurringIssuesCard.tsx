@@ -5,11 +5,14 @@ import { Eye } from 'lucide-react';
 import type { RecurringDetail, RecurringKey } from '@/lib/card-detail';
 import type { IssueStatus, RecurringIssue, Scorecard } from '@/lib/scoring';
 import { FINDING_THRESHOLDS } from '@/lib/talent-report';
+import { buildIssuePrompt } from '@/lib/issue-prompt';
 import {
   DetailCommitRow,
   DetailCountRow,
   DetailModal,
   DetailNote,
+  DetailProjectHeading,
+  groupByProject,
 } from './DetailModal';
 import { ScorePending } from './ScorePending';
 
@@ -78,6 +81,58 @@ export function RecurringIssuesCard({ card, days }: RecurringIssuesCardProps) {
   const sortedIssues = [...card.recurringIssues].sort(
     (a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status],
   );
+  const promptBase = selected
+    ? {
+        subject: `Isu berulang: ${selected.label}`,
+        periodDays: days,
+        explanation: ISSUE_WHY[selected.key],
+        action: ISSUE_DO[selected.key],
+        stats: [
+          { label: 'Jumlah', value: `${fmt(selected.count)} ${selected.unit}` },
+          { label: 'Rasio', value: selected.ratioLabel },
+          { label: 'Status', value: selected.statusLabel },
+        ],
+      }
+    : null;
+  const evidenceByProject = new Map<string, string[]>();
+  if (detail) {
+    for (const group of groupByProject([
+      ...detail.files.map((file) => ({
+        project: file.project,
+        text: `file ${file.path} — ${fmt(file.count)}× perbaikan`,
+      })),
+      ...detail.commits.map((commit) => ({
+        project: commit.project,
+        text: `commit ${commit.sha.slice(0, 7)} ${commit.title}`,
+      })),
+    ])) {
+      evidenceByProject.set(
+        group.project,
+        group.items.map((item) => item.text),
+      );
+    }
+  }
+  const promptFor = (project: string) =>
+    promptBase
+      ? buildIssuePrompt({
+          ...promptBase,
+          evidence: [{ project, items: evidenceByProject.get(project) ?? [] }],
+        })
+      : null;
+  // Satu tombol salin per project: taruh di bagian pertama tempat project muncul.
+  const firstSectionForProject = new Map<string, 'files' | 'commits'>();
+  if (detail) {
+    for (const group of groupByProject(detail.files)) {
+      if (!firstSectionForProject.has(group.project)) {
+        firstSectionForProject.set(group.project, 'files');
+      }
+    }
+    for (const group of groupByProject(detail.commits)) {
+      if (!firstSectionForProject.has(group.project)) {
+        firstSectionForProject.set(group.project, 'commits');
+      }
+    }
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -200,30 +255,62 @@ export function RecurringIssuesCard({ card, days }: RecurringIssuesCardProps) {
             ) : (
               <>
                 {detail.files.length > 0 && (
-                  <ul className='space-y-1'>
-                    {detail.files.map((file) => (
-                      <DetailCountRow
-                        key={file.path}
-                        label={shortPath(file.path)}
-                        value={`${fmt(file.count)}×`}
-                        hint={
-                          file.avgLines !== undefined ? `~${fmt(file.avgLines)} baris/fix` : undefined
-                        }
-                      />
+                  <div className='space-y-1.5'>
+                    {groupByProject(detail.files).map((group) => (
+                      <div key={group.project || 'lain'}>
+                        <DetailProjectHeading
+                          project={group.project}
+                          count={group.items.length}
+                          prompt={
+                            firstSectionForProject.get(group.project) === 'files'
+                              ? promptFor(group.project)
+                              : null
+                          }
+                        />
+                        <ul className='space-y-1'>
+                          {group.items.map((file) => (
+                            <DetailCountRow
+                              key={`${file.project ?? ''}:${file.path}`}
+                              label={shortPath(file.path)}
+                              value={`${fmt(file.count)}×`}
+                              hint={
+                                file.avgLines !== undefined
+                                  ? `~${fmt(file.avgLines)} baris/fix`
+                                  : undefined
+                              }
+                            />
+                          ))}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 )}
                 {detail.commits.length > 0 && (
-                  <ul className='space-y-1'>
-                    {detail.commits.map((commit) => (
-                      <DetailCommitRow
-                        key={commit.sha}
-                        title={commit.title}
-                        sha={commit.sha}
-                        date={shortDate(commit.authoredAt)}
-                      />
+                  <div className='space-y-1.5'>
+                    {groupByProject(detail.commits).map((group) => (
+                      <div key={group.project || 'lain'}>
+                        <DetailProjectHeading
+                          project={group.project}
+                          count={group.items.length}
+                          prompt={
+                            firstSectionForProject.get(group.project) === 'commits'
+                              ? promptFor(group.project)
+                              : null
+                          }
+                        />
+                        <ul className='space-y-1'>
+                          {group.items.map((commit) => (
+                            <DetailCommitRow
+                              key={commit.sha}
+                              title={commit.title}
+                              sha={commit.sha}
+                              date={shortDate(commit.authoredAt)}
+                            />
+                          ))}
+                        </ul>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 )}
               </>
             )}
