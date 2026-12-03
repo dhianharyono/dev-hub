@@ -83,6 +83,44 @@ describe('afterFixTotals', () => {
     expect(totals.get('deepNesting')).toEqual({ count: 2, after: 1 });
   });
 
+  it('menghitung commit kembar (rebase) sekali sehingga satu hapus menutup semuanya', () => {
+    const sig = issueSignature("process.env.SECRET = 'x';");
+    const same: Partial<ScoreFile> = {
+      authored_at: '2026-11-09T16:50:05.000+07:00',
+      issues_json: bundleJson('secret', 1),
+      issue_added: JSON.stringify([sig]),
+      issue_masks: JSON.stringify([ISSUE_MASK_BITS.secret]),
+    };
+    const first = row({ sha: 'a', ...same });
+    const twin = row({ sha: 'b', ...same });
+    const deleted = row({
+      sha: 'c',
+      added: 0,
+      deleted: 1,
+      authored_at: '2026-11-23T20:58:40.000+07:00',
+      issues_json: serializeIssues({ lines: 0, counts: { ...EMPTY_COUNTS } }),
+      issue_added: JSON.stringify([]),
+      issue_masks: JSON.stringify([]),
+      issue_deleted: JSON.stringify([sig]),
+    });
+
+    const totals = afterFixTotals([first, twin, deleted]);
+    expect(totals.get('secret')).toEqual({ count: 2, after: 0 });
+  });
+
+  it('commit kembar tanpa penghapusan tetap dihitung belum diperbaiki', () => {
+    const sig = issueSignature("const token = 'abc';");
+    const same: Partial<ScoreFile> = {
+      authored_at: '2026-11-09T16:50:05.000+07:00',
+      issues_json: bundleJson('secret', 1),
+      issue_added: JSON.stringify([sig]),
+      issue_masks: JSON.stringify([ISSUE_MASK_BITS.secret]),
+    };
+
+    const totals = afterFixTotals([row({ sha: 'a', ...same }), row({ sha: 'b', ...same })]);
+    expect(totals.get('secret')).toEqual({ count: 2, after: 2 });
+  });
+
   it('memakai cuplikan lokasi bila sidik jari baris belum tersedia', () => {
     const legacy = row({
       issues_json: JSON.stringify({

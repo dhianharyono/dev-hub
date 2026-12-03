@@ -68,6 +68,9 @@ interface FileGroup {
   occurrences: Map<IssueKey, Map<string, number>>;
   /** false bila ada baris temuan yang belum punya sidik jari/mask. */
   masked: boolean;
+  /** Sidik jari diff yang sudah dihitung, supaya commit kembar tidak dobel. */
+  seenAdds: Set<string>;
+  seenDeletes: Set<string>;
   /** Setiap baris file, dipakai bila sidik jari tidak lengkap. */
   legacy: { bundle: IssueBundle; events: LineEvent[] }[];
 }
@@ -96,6 +99,8 @@ function groupFiles(
       deleted: new Map<string, number>(),
       occurrences: new Map<IssueKey, Map<string, number>>(),
       masked: true,
+      seenAdds: new Set<string>(),
+      seenDeletes: new Set<string>(),
       legacy: [],
     };
     group.lines += bundle.lines;
@@ -113,11 +118,20 @@ function groupFiles(
       continue;
     }
 
-    for (const signature of signatures) {
-      group.added.set(signature, (group.added.get(signature) ?? 0) + 1);
+    // Commit kembar (rebase) punya waktu dan diff sama; hitung diffnya sekali.
+    const addKey = `${file.authored_at ?? file.sha}|${file.issue_added ?? ""}`;
+    if (!group.seenAdds.has(addKey)) {
+      group.seenAdds.add(addKey);
+      for (const signature of signatures) {
+        group.added.set(signature, (group.added.get(signature) ?? 0) + 1);
+      }
     }
-    for (const signature of parseHashes(file.issue_deleted)) {
-      group.deleted.set(signature, (group.deleted.get(signature) ?? 0) + 1);
+    const deleteKey = `${file.authored_at ?? file.sha}|${file.issue_deleted ?? ""}`;
+    if (!group.seenDeletes.has(deleteKey)) {
+      group.seenDeletes.add(deleteKey);
+      for (const signature of parseHashes(file.issue_deleted)) {
+        group.deleted.set(signature, (group.deleted.get(signature) ?? 0) + 1);
+      }
     }
     for (const key of ISSUE_KEYS) {
       if (!bundle.counts[key]) continue;

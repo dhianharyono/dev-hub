@@ -119,6 +119,8 @@ export interface ScoreEvent extends FlowEvent {
 }
 
 export interface ScoreFile extends CommitFileRow {
+  /** Waktu commit; dipakai menggabungkan commit kembar (rebase) saat hitung sisa. */
+  authored_at?: string;
   added_hashes: string | null;
   deleted_hashes: string | null;
   issues_json?: string | null;

@@ -283,7 +283,7 @@ export function loadScorecard(days: number, endDate = new Date()) {
 
   const files = d
     .prepare(
-      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, f.added_hashes, f.deleted_hashes, f.issues_json, f.issue_masks, f.issue_added, f.issue_deleted
+      `SELECT f.sha, f.project_id, f.path, f.added, f.deleted, c.authored_at AS authored_at, f.added_hashes, f.deleted_hashes, f.issues_json, f.issue_masks, f.issue_added, f.issue_deleted
        FROM gl_commit_files f JOIN gl_commits c ON c.sha = f.sha
        WHERE c.is_merge = 0 AND datetime(c.authored_at) BETWEEN datetime(?) AND datetime(?) AND ${identity}`,
     )
@@ -558,6 +558,9 @@ interface FileSignatures {
   deleted: Map<string, number>;
   lastDeletedAt: Map<string, string>;
   occurrences: Map<IssueKey, Map<string, number>>;
+  /** Sidik jari diff yang sudah dihitung, supaya commit kembar tidak dobel. */
+  seenAdds: Set<string>;
+  seenDeletes: Set<string>;
 }
 
 function parseStringList(raw: string | null | undefined): string[] {
@@ -596,16 +599,27 @@ function buildFileSignatures(rows: SignatureRow[]): Map<string, FileSignatures> 
       deleted: new Map<string, number>(),
       lastDeletedAt: new Map<string, string>(),
       occurrences: new Map<IssueKey, Map<string, number>>(),
+      seenAdds: new Set<string>(),
+      seenDeletes: new Set<string>(),
     };
     const added = parseStringList(row.issueAdded);
-    for (const signature of added) {
-      entry.added.set(signature, (entry.added.get(signature) ?? 0) + 1);
+    // Commit kembar (rebase) punya waktu dan diff sama; hitung diffnya sekali.
+    const addKey = `${row.authoredAt}|${row.issueAdded ?? ""}`;
+    if (!entry.seenAdds.has(addKey)) {
+      entry.seenAdds.add(addKey);
+      for (const signature of added) {
+        entry.added.set(signature, (entry.added.get(signature) ?? 0) + 1);
+      }
     }
-    for (const signature of parseStringList(row.issueDeleted)) {
-      entry.deleted.set(signature, (entry.deleted.get(signature) ?? 0) + 1);
-      const previous = entry.lastDeletedAt.get(signature);
-      if (!previous || row.authoredAt > previous) {
-        entry.lastDeletedAt.set(signature, row.authoredAt);
+    const deleteKey = `${row.authoredAt}|${row.issueDeleted ?? ""}`;
+    if (!entry.seenDeletes.has(deleteKey)) {
+      entry.seenDeletes.add(deleteKey);
+      for (const signature of parseStringList(row.issueDeleted)) {
+        entry.deleted.set(signature, (entry.deleted.get(signature) ?? 0) + 1);
+        const previous = entry.lastDeletedAt.get(signature);
+        if (!previous || row.authoredAt > previous) {
+          entry.lastDeletedAt.set(signature, row.authoredAt);
+        }
       }
     }
     const bundle = readIssues(row.issuesJson);
@@ -639,6 +653,7 @@ function toScoreFile(row: SignatureRow): ScoreFile {
     path: row.path,
     added: 0,
     deleted: 0,
+    authored_at: row.authoredAt,
     added_hashes: null,
     deleted_hashes: null,
     issues_json: row.issuesJson,
@@ -733,11 +748,10 @@ function attachFixState(
   for (const [fileKey, entry] of files) {
     for (const [key, occurrences] of entry.occurrences) {
       for (const [signature, count] of occurrences) {
-        const left = Math.max(
-          0,
-          (entry.added.get(signature) ?? 0) - (entry.deleted.get(signature) ?? 0),
-        );
-        const fixed = count - Math.min(count, left);
+        const total = entry.added.get(signature) ?? 0;
+        const removed = entry.deleted.get(signature) ?? 0;
+        // Satu penghapusan menutup semua salinan historis dari commit kembar.
+        const fixed = removed >= total ? count : Math.min(count, removed);
         if (fixed > 0) quota.set(`${fileKey}:${key}:${signature}`, fixed);
       }
     }

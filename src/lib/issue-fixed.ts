@@ -91,8 +91,9 @@ export interface FixCount {
  *
  * `occurrences` = jumlah temuan per sidik jari di file ini; `added`/`deleted`
  * = total kemunculan sidik jari itu di riwayat file, termasuk baris yang tidak
- * bertemuan. Selisih bersih inilah yang membuat lima baris `}` yang salah
- * satunya dihapus dihitung satu perbaikan, bukan lima.
+ * bertemuan. Commit kembar (rebase) sudah digabung di `added`, sehingga satu
+ * penghapusan bisa menutup semua salinan historisnya. Lima baris `}` yang
+ * salah satunya dihapus tetap dihitung satu perbaikan, bukan lima.
  */
 export function remainingAfterDeletes(
   occurrences: ReadonlyMap<string, number>,
@@ -107,8 +108,10 @@ export function remainingAfterDeletes(
       remaining += count;
       continue;
     }
-    const left = Math.max(0, total - (deleted.get(signature) ?? 0));
-    remaining += Math.min(count, left);
+    // `total` menghitung kemunculan unik; `count` termasuk salinan commit kembar.
+    const removed = deleted.get(signature) ?? 0;
+    const fixed = removed >= total ? count : Math.min(count, removed);
+    remaining += count - fixed;
   }
   return remaining;
 }
