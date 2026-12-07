@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatTaskSubject } from '@/lib/task-utils';
 import { normalizeGeneratedDescription } from '@/lib/task-description';
 import {
@@ -85,18 +85,23 @@ export function useSmartTask() {
   const currentTask = getTask(taskId);
   const isGenerating = parsing || currentTask?.status === 'running';
 
-  // Sync background drafts if completed
+  // Sync background drafts sekali per hasil AI. Tanpa penanda ini, draft yang
+  // sudah dikirim atau dihapus akan dipasang ulang setiap render karena hasil
+  // task tetap tersimpan di context.
+  const { setDrafts } = draftsState;
+  const appliedCompletionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (currentTask?.status === 'completed' && currentTask.result && Array.isArray(currentTask.result)) {
-      draftsState.setDrafts((prev) => {
-        // avoid double appending
-        const newItems = currentTask.result as Draft[];
-        const existingKeys = new Set(prev.map((d) => d.key));
-        const filtered = newItems.filter((item) => !existingKeys.has(item.key));
-        return filtered.length > 0 ? [...prev, ...filtered] : prev;
-      });
-    }
-  }, [currentTask, draftsState]);
+    if (currentTask?.status !== 'completed' || !Array.isArray(currentTask.result)) return;
+    const completionKey = `${currentTask.startedAt}:${currentTask.completedAt ?? 0}`;
+    if (appliedCompletionRef.current === completionKey) return;
+    appliedCompletionRef.current = completionKey;
+    setDrafts((prev) => {
+      const newItems = currentTask.result as Draft[];
+      const existingKeys = new Set(prev.map((d) => d.key));
+      const filtered = newItems.filter((item) => !existingKeys.has(item.key));
+      return filtered.length > 0 ? [...prev, ...filtered] : prev;
+    });
+  }, [currentTask, setDrafts]);
 
   const handleMinimize = () => {
     minimizeTask(taskId);
