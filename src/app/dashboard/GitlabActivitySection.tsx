@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ExternalLink, GitCommit, GitFork } from 'lucide-react';
 import type { MetricsData } from '@/components/hooks';
+import { formatJam } from '@/lib/format';
 
 interface GitCommitItem {
   sha: string;
@@ -28,13 +29,11 @@ function formatCommitTime(authoredAt?: string) {
   if (!authoredAt) return '';
   try {
     const d = new Date(authoredAt);
-    return new Intl.DateTimeFormat('id-ID', {
+    const tanggal = new Intl.DateTimeFormat('id-ID', {
       day: 'numeric',
       month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
     }).format(d);
+    return `${tanggal}, ${formatJam(d)}`;
   } catch {
     return '';
   }

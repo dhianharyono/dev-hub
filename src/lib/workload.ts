@@ -1,5 +1,6 @@
 import 'server-only';
 import { taiga } from './taiga';
+import { formatJam } from './format';
 import { generateWorkloadInsights } from './workload/insights';
 import { fetchUserTasksWithDetails } from './workload/taiga-tasks';
 import {
@@ -230,7 +231,7 @@ export async function getWorkloadData(
       username: me.username,
       photo: me.photo,
     },
-    lastUpdated: `Taiga ${now.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}, ${now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`,
+    lastUpdated: `Taiga ${now.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })}, ${formatJam(now)}`,
     kpis: {
       status: statusText,
       percentage,

@@ -7,6 +7,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { MetricsData } from '@/components/hooks';
+import { formatTanggalJam } from '@/lib/format';
 
 export type GitlabActiveView =
   | 'productivity'
@@ -84,7 +85,7 @@ export function GitlabHeaderTabs({
                 <>
                   {data?.user ? `@${data.user.username} · ` : ''}
                   {data?.lastSync
-                    ? `Sinkron terakhir ${new Date(data.lastSync).toLocaleString('id-ID')}`
+                    ? `Sinkron terakhir ${formatTanggalJam(new Date(data.lastSync), true)}`
                     : 'Belum pernah sinkron'}
                 </>
               )

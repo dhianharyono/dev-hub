@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { AlertCircle, GitCommit } from 'lucide-react';
 import type { MetricsData } from '@/components/hooks';
+import { formatJam } from '@/lib/format';
 
 interface TodayCommitsListProps {
   todayCommits?: MetricsData['todayCommits'];
@@ -86,13 +87,7 @@ export function TodayCommitsList({
           <div className='flex flex-col gap-2 max-h-[320px] overflow-y-auto pr-1'>
             {todayCommits.map((c) => {
               const shortSha = c.sha ? c.sha.slice(0, 7) : '';
-              const timeStr = c.authored_at
-                ? new Intl.DateTimeFormat('id-ID', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hourCycle: 'h23',
-                  }).format(new Date(c.authored_at))
-                : '';
+              const timeStr = c.authored_at ? formatJam(new Date(c.authored_at)) : '';
               const shortProject = c.project
                 ? c.project.split('/').pop() || c.project
                 : 'GitLab';
