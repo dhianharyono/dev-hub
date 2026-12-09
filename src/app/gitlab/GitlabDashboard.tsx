@@ -28,6 +28,7 @@ import { ProductivityDashboard } from './productivity/ProductivityDashboard';
 export default function GitlabDashboard() {
   const { isMonitoring } = useAppMode();
   const [days, setDays] = useState(0);
+  const [scoreVersion, setScoreVersion] = useState(0);
   const [activeView, setActiveView] = useState<GitlabActiveView>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -46,6 +47,7 @@ export default function GitlabDashboard() {
   } = useIntegrations();
   const handleSyncDone = useCallback(() => {
     reload();
+    setScoreVersion((value) => value + 1);
     refreshIntegrations(true);
     triggerTelemetryRefresh();
   }, [reload, refreshIntegrations]);
@@ -184,7 +186,9 @@ export default function GitlabDashboard() {
           <IncomingReviewsCard />
         ))}
 
-      {activeView === 'productivity' && <ProductivityDashboard days={days} />}
+      {activeView === 'productivity' && (
+        <ProductivityDashboard days={days} refreshKey={scoreVersion} />
+      )}
     </>
   );
 }

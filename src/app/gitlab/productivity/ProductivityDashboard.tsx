@@ -21,14 +21,16 @@ interface ScorecardResponse extends Scorecard {
 
 interface ProductivityDashboardProps {
   days: number;
+  /** Dinaikkan setelah sync selesai supaya kartu skor mengambil ulang data. */
+  refreshKey?: number;
 }
 
-export function ProductivityDashboard({ days }: ProductivityDashboardProps) {
+export function ProductivityDashboard({ days, refreshKey = 0 }: ProductivityDashboardProps) {
   const [data, setData] = useState<ScorecardResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const requestKey = `${days}:${retry}`;
+  const requestKey = `${days}:${retry}:${refreshKey}`;
   const loading = loadedKey !== requestKey;
 
   useEffect(() => {
