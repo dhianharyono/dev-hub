@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { WorkloadDaySummary, HealerSuggestion, MetaData, HealerDetectedCommit } from './types';
-import { normalizeMeta } from './types';
+import { defaultMilestoneId, normalizeMeta, sprintMetaKey } from './types';
 import { useNotification } from '@/components/Notification';
 import { useAiTask } from '@/components/ai-task/AiTaskContext';
 import { normalizeGeneratedDescription } from '@/lib/task-description';
@@ -38,7 +38,9 @@ export function useGapHealer({
   const { runAiTask, getTask, minimizeTask, dismissTask } = useAiTask();
   const [meta, setMeta] = useState<MetaData | null>(null);
   const [projectMetaMap, setProjectMetaMap] = useState<Record<string, MetaData>>({});
+  const [sprintMetaMap, setSprintMetaMap] = useState<Record<string, MetaData>>({});
   const [loadingProject, setLoadingProject] = useState(false);
+  const [loadingSprint, setLoadingSprint] = useState<number | null>(null);
   const [generating, setGenerating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [suggestions, setSuggestions] = useState<HealerSuggestion[]>([]);
@@ -90,6 +92,13 @@ export function useGapHealer({
               ...prev,
               [normalized.projectSlug]: normalized,
             }));
+            if (normalized.sprint?.id) {
+              const sprintId = normalized.sprint.id;
+              setSprintMetaMap((prev) => ({
+                ...prev,
+                [sprintMetaKey(normalized.projectSlug, sprintId)]: normalized,
+              }));
+            }
           }
         }
       } catch (err) {
@@ -115,6 +124,7 @@ export function useGapHealer({
     const taskDate = theDate;
     const taskHours = theHours;
     lastConsumedTaskIdRef.current = null;
+    let resolvedMeta = meta;
 
     try {
       const result = await runAiTask<{
@@ -146,6 +156,7 @@ export function useGapHealer({
           }
 
           updateStep('Menganalisis commit GitLab & merumuskan pengisian gap...', 50);
+          resolvedMeta = curMeta;
 
           const res = await fetch('/api/workload/timesheet-healer', {
             method: 'POST',
@@ -181,15 +192,17 @@ export function useGapHealer({
 
       if (result) {
         lastConsumedTaskIdRef.current = taskId;
-        const curProjSlug = meta?.projectSlug;
-        const curProjId = meta?.projectId;
-        const defaultStatus = findInProgressStatusId(meta?.taskStatuses);
+        const curProjSlug = resolvedMeta?.projectSlug;
+        const curProjId = resolvedMeta?.projectId;
+        const defaultStatus = findInProgressStatusId(resolvedMeta?.taskStatuses);
+        const defaultSprint = defaultMilestoneId(resolvedMeta);
         setSuggestions(
           (result.suggestions || []).map((suggestion) => ({
             ...suggestion,
             projectSlug: suggestion.projectSlug || curProjSlug,
             projectId: suggestion.projectId ?? curProjId,
             statusId: suggestion.statusId ?? defaultStatus,
+            milestoneId: suggestion.milestoneId ?? defaultSprint,
             description: normalizeGeneratedDescription(suggestion.description),
           })),
         );
@@ -219,6 +232,13 @@ export function useGapHealer({
               ...prev,
               [newProjectSlug]: normalized,
             }));
+            const sprintId = normalized.sprint?.id;
+            if (sprintId) {
+              setSprintMetaMap((prev) => ({
+                ...prev,
+                [sprintMetaKey(newProjectSlug, sprintId)]: normalized,
+              }));
+            }
           }
         }
       } catch (e) {
@@ -241,10 +261,58 @@ export function useGapHealer({
           projectId: targetMeta?.projectId ?? updated[index].projectId,
           parentUserStoryId: null, // Reset user story when project changes
           statusId: defaultStatus,
+          milestoneId: defaultMilestoneId(targetMeta),
         };
       }
       return updated;
     });
+  };
+
+  const handleSprintChange = async (index: number, rawValue: string) => {
+    const milestoneId = rawValue ? Number(rawValue) : null;
+    const current = suggestions[index];
+    const projSlug = current?.projectSlug || meta?.projectSlug || '';
+    const baseMeta = projectMetaMap[projSlug] || meta;
+    const milestone = baseMeta?.milestones.find((m) => m.id === milestoneId);
+
+    setSuggestions((prev) => {
+      const updated = [...prev];
+      if (updated[index]) {
+        updated[index] = {
+          ...updated[index],
+          milestoneId,
+          // User story milik sprint lain, jadi induknya dikosongkan.
+          parentUserStoryId: null,
+        };
+      }
+      return updated;
+    });
+
+    if (!milestone || !projSlug) return;
+    const key = sprintMetaKey(projSlug, milestone.id);
+    if (sprintMetaMap[key]) return;
+
+    if (baseMeta?.sprint?.id === milestone.id) {
+      setSprintMetaMap((prev) => ({ ...prev, [key]: baseMeta }));
+      return;
+    }
+
+    setLoadingSprint(index);
+    try {
+      const res = await fetch(
+        `/api/taiga/meta?project=${encodeURIComponent(projSlug)}&sprint=${encodeURIComponent(milestone.slug)}`,
+      );
+      if (res.ok) {
+        const normalized = normalizeMeta(await res.json());
+        if (normalized) {
+          setSprintMetaMap((prev) => ({ ...prev, [key]: normalized }));
+        }
+      }
+    } catch (e) {
+      console.warn('Gagal memuat metadata sprint:', e);
+    } finally {
+      setLoadingSprint(null);
+    }
   };
 
   const handleUpdateSuggestion = (
@@ -302,6 +370,7 @@ export function useGapHealer({
       projectSlug: curProjSlug,
       projectId: curProjId,
       statusId: defaultStatus,
+      milestoneId: defaultMilestoneId(meta),
     };
     setSuggestions((prev) => [...prev, newSug]);
   };
@@ -359,6 +428,7 @@ export function useGapHealer({
           tags: s.tags,
           projectId: s.projectId ?? activeMeta.projectId,
           projectSlug: s.projectSlug ?? activeMeta.projectSlug,
+          milestoneId: s.milestoneId ?? activeMeta.milestoneId,
         })),
       };
 
@@ -393,7 +463,9 @@ export function useGapHealer({
   return {
     meta,
     projectMetaMap,
+    sprintMetaMap,
     loadingProject,
+    loadingSprint,
     generating: isGenerating,
     handleMinimize,
     taskId,
@@ -408,6 +480,7 @@ export function useGapHealer({
     setSuccessMsg,
     handleGenerate,
     handleProjectChange,
+    handleSprintChange,
     handleUpdateSuggestion,
     handleRemoveSuggestion,
     handleClearAll,

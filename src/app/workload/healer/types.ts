@@ -7,12 +7,19 @@ export interface ProjectRef {
   slug: string;
 }
 
+export interface SprintRef {
+  id: number;
+  name: string;
+  slug: string;
+}
+
 export interface MetaData {
   projectId: number;
   projectSlug: string;
   milestoneId: number | null;
   me?: { id: number; username: string; full_name_display?: string } | null;
   projects: ProjectRef[];
+  milestones: SprintRef[];
   userStories: { id: number; ref: number; subject: string }[];
   statuses: { id: number; name: string; slug?: string }[];
   taskStatuses: { id: number; name: string; slug?: string }[];
@@ -40,6 +47,16 @@ export interface HealerSuggestion {
   projectId?: number | null;
   projectSlug?: string;
   statusId?: number | null;
+  milestoneId?: number | null;
+}
+
+export function defaultMilestoneId(meta: MetaData | null): number | null {
+  if (!meta) return null;
+  return meta.sprint?.id ?? meta.milestoneId ?? null;
+}
+
+export function sprintMetaKey(projectSlug: string, milestoneId: number): string {
+  return `${projectSlug}::${milestoneId}`;
 }
 
 export function normalizeMeta(raw: unknown): MetaData | null {
@@ -51,6 +68,11 @@ export function normalizeMeta(raw: unknown): MetaData | null {
   const pSlug = r.projectSlug ?? proj?.slug ?? '';
   const mId = r.milestoneId ?? sp?.id ?? null;
   if (!pId) return null;
+  const milestones = (Array.isArray(r.milestones)
+    ? r.milestones
+    : sp && sp.id
+      ? [sp]
+      : []) as SprintRef[];
   return {
     projectId: Number(pId),
     projectSlug: String(pSlug),
@@ -61,6 +83,7 @@ export function normalizeMeta(raw: unknown): MetaData | null {
       : proj && proj.name
         ? [proj]
         : []) as ProjectRef[],
+    milestones: milestones.filter((m) => m?.id && m?.slug),
     userStories: (Array.isArray(r.userStories) ? r.userStories : []) as {
       id: number;
       ref: number;

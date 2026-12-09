@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeMeta, TIME_SLOTS } from '../src/app/workload/healer/types';
+import {
+  normalizeMeta,
+  defaultMilestoneId,
+  sprintMetaKey,
+  TIME_SLOTS,
+} from '../src/app/workload/healer/types';
 import { getCurrentMonthKey } from '../src/app/workload/components/useWorkload';
 
 describe('Timesheet Gap Healer Types & Normalization', () => {
@@ -32,6 +37,35 @@ describe('Timesheet Gap Healer Types & Normalization', () => {
     expect(meta?.projects[1].name).toBe('Project Beta');
     expect(meta?.userStories.length).toBe(2);
     expect(meta?.taskStatuses.length).toBe(3);
+  });
+
+  it('keeps the open sprint list and falls back to the active sprint', () => {
+    const raw = {
+      projectId: 12,
+      projectSlug: 'project-alpha',
+      sprint: { id: 44, name: 'Sprint 12', slug: 'sprint-12' },
+      milestones: [
+        { id: 44, name: 'Sprint 12', slug: 'sprint-12' },
+        { id: 45, name: 'Sprint 13', slug: 'sprint-13' },
+      ],
+    };
+
+    const meta = normalizeMeta(raw);
+    expect(meta?.milestones.map((m) => m.id)).toEqual([44, 45]);
+    expect(defaultMilestoneId(meta)).toBe(44);
+
+    const backlogOnly = normalizeMeta({
+      projectId: 12,
+      projectSlug: 'project-alpha',
+      sprint: null,
+    });
+    expect(backlogOnly?.milestones).toEqual([]);
+    expect(defaultMilestoneId(backlogOnly)).toBeNull();
+    expect(defaultMilestoneId(null)).toBeNull();
+  });
+
+  it('builds a stable cache key per project and sprint', () => {
+    expect(sprintMetaKey('project-alpha', 45)).toBe('project-alpha::45');
   });
 
   it('includes hourly options in TIME_SLOTS matching smart task', () => {

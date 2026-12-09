@@ -10,7 +10,9 @@ interface HealerSuggestionCardProps {
   meta: MetaData | null;
   cardMeta?: MetaData | null;
   loadingProject?: boolean;
+  loadingSprint?: boolean;
   onProjectChange?: (index: number, projectSlug: string) => void;
+  onSprintChange?: (index: number, sprintId: string) => void;
   onUpdate: (index: number, field: keyof HealerSuggestion, value: unknown) => void;
   onRemove: (index: number) => void;
 }
@@ -33,13 +35,16 @@ export function HealerSuggestionCard({
   meta,
   cardMeta,
   loadingProject = false,
+  loadingSprint = false,
   onProjectChange,
+  onSprintChange,
   onUpdate,
   onRemove,
 }: HealerSuggestionCardProps) {
   const projects = meta?.projects ?? (meta?.project ? [meta.project] : []);
   const currentProjectSlug =
     sug.projectSlug || cardMeta?.projectSlug || meta?.projectSlug || '';
+  const sprints = cardMeta?.milestones ?? meta?.milestones ?? [];
   const activeStories = cardMeta?.userStories ?? meta?.userStories ?? [];
   const activeStatuses = cardMeta?.taskStatuses ?? meta?.taskStatuses ?? [];
 
@@ -112,14 +117,40 @@ export function HealerSuggestionCard({
           </Select>
         </div>
 
-        {/* User Story Parent (synced with project) */}
-        <div className='sm:col-span-1 lg:col-span-2'>
+        {/* Sprint / Milestone */}
+        <div>
+          <label className='xs dim block mb-1 font-medium'>
+            Sprint
+          </label>
+          <Select
+            size='sm'
+            value={sug.milestoneId ?? ''}
+            disabled={sprints.length === 0 || loadingSprint}
+            onChange={(e) => onSprintChange?.(idx, e.target.value)}
+            className='w-full h-8 text-xs'
+          >
+            {sprints.length === 0 ? (
+              <option value=''>Tidak ada sprint aktif</option>
+            ) : (
+              <option value=''>Tanpa Sprint (Backlog)</option>
+            )}
+            {sprints.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        {/* User Story Parent (synced with project & sprint) */}
+        <div className='sm:col-span-2 lg:col-span-3'>
           <label className='xs dim block mb-1 font-medium'>
             Induk User Story
           </label>
           <Select
             size='sm'
             value={sug.parentUserStoryId ?? ''}
+            disabled={loadingSprint}
             onChange={(e) =>
               onUpdate(
                 idx,

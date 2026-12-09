@@ -9,6 +9,7 @@ import {
 import { Modal } from '@/components/Modal';
 import { useAiTask } from '@/components/ai-task/AiTaskContext';
 import type { WorkloadDaySummary } from './healer/types';
+import { sprintMetaKey } from './healer/types';
 import { useGapHealer } from './healer/useGapHealer';
 import { HealerDateSelector } from './healer/HealerDateSelector';
 import { HealerCommitBanner } from './healer/HealerCommitBanner';
@@ -54,7 +55,9 @@ export function TimesheetGapHealerModal({
   const {
     meta,
     projectMetaMap,
+    sprintMetaMap,
     loadingProject,
+    loadingSprint,
     generating,
     handleMinimize,
     taskId,
@@ -65,6 +68,7 @@ export function TimesheetGapHealerModal({
     setSuccessMsg,
     handleGenerate,
     handleProjectChange,
+    handleSprintChange,
     handleUpdateSuggestion,
     handleRemoveSuggestion,
     handleClearAll,
@@ -194,7 +198,12 @@ export function TimesheetGapHealerModal({
             {suggestions.map((sug, idx) => {
               const currentProjSlug =
                 sug.projectSlug || meta?.projectSlug || '';
-              const cardMeta = projectMetaMap[currentProjSlug] || meta;
+              const projectMeta = projectMetaMap[currentProjSlug] || meta;
+              const cardMeta = sug.milestoneId
+                ? sprintMetaMap[
+                    sprintMetaKey(currentProjSlug, sug.milestoneId)
+                  ] || projectMeta
+                : projectMeta;
               return (
                 <HealerSuggestionCard
                   key={idx}
@@ -203,7 +212,9 @@ export function TimesheetGapHealerModal({
                   meta={meta}
                   cardMeta={cardMeta}
                   loadingProject={loadingProject}
+                  loadingSprint={loadingSprint === idx}
                   onProjectChange={handleProjectChange}
+                  onSprintChange={handleSprintChange}
                   onUpdate={handleUpdateSuggestion}
                   onRemove={handleRemoveSuggestion}
                 />
