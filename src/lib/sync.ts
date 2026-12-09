@@ -25,6 +25,9 @@ export interface SyncStatus {
 const g = globalThis as unknown as { __syncStatus?: SyncStatus };
 export const syncStatus = (): SyncStatus => (g.__syncStatus ??= { running: false, phase: "idle", done: 0, total: 0, log: [] });
 
+/** Jendela khusus pelabelan cabang commit, lebih panjang dari jendela sinkron data. */
+const REACH_WINDOW_DAYS = 120;
+
 function log(msg: string) {
   const st = syncStatus();
   st.log = [...st.log.slice(-40), `${new Date().toLocaleTimeString("id-ID")} ${msg}`];
@@ -279,6 +282,7 @@ async function runSync(days: number, full: boolean) {
   const lastSync = d.prepare("SELECT value FROM settings WHERE key='glLastSync'").get() as { value: string } | undefined;
   const sinceDate = !full && lastSync ? new Date(new Date(lastSync.value).getTime() - 2 * 864e5) : new Date(Date.now() - days * 864e5);
   const since = sinceDate.toISOString();
+  const reachSince = new Date(Date.now() - REACH_WINDOW_DAYS * 864e5).toISOString();
   log(`Sinkron data sejak ${since.slice(0, 10)}`);
 
   // 1. Events - reliable source of projects I actually touched + collaboration signals
@@ -419,12 +423,12 @@ async function runSync(days: number, full: boolean) {
         insCommit.run(c.id, p.id, c.authored_date, c.title, c.author_name, c.author_email, add, del, adjAdd, adjDel, isMerge ? 1 : 0, FIX_RE.test(c.title) ? 1 : 0, c.web_url);
         commitCount++;
       }
-      const myShas = new Set(seen.keys());
+      const hasCommit = d.prepare("SELECT 1 FROM gl_commits WHERE sha = ?");
       for (const { stage, refs } of DELAYED_STAGES) {
         for (const ref of refs) {
           try {
-            const list = await glAll<{ id: string }>(`/projects/${p.id}/repository/commits?ref_name=${encodeURIComponent(ref)}&since=${since}`, 20);
-            for (const c of list) if (myShas.has(c.id)) insReach.run(c.id, stage);
+            const list = await glAll<{ id: string }>(`/projects/${p.id}/repository/commits?ref_name=${encodeURIComponent(ref)}&since=${reachSince}`, 20);
+            for (const c of list) if (hasCommit.get(c.id)) insReach.run(c.id, stage);
             break;
           } catch {
             /* branch not present in this project */
