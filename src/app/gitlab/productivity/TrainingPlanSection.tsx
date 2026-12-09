@@ -18,7 +18,7 @@ export function TrainingPlanSection({ plan }: { plan: TrainingPlan }) {
               {step.now}
             </p>
             <p className='text-[11.5px] text-slate-text-2 mt-1 leading-relaxed'>
-              <span className='font-semibold text-cyan-700'>Selesai bila: </span>
+              <span className='font-semibold text-cyan-700'>Target: </span>
               {step.done}
             </p>
             <p className='text-[11.5px] text-slate-muted mt-1 leading-relaxed'>

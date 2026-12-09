@@ -45,6 +45,9 @@ function cardFixture(
       reviewActions: 7,
       mrsReviewed: 4,
       mrsReviewedPerMonth: 0.4,
+      mergedMrs: 20,
+      messageQuality: 74.7,
+      releasePointsPerMonth: 153.9,
       selfReworkPct: 13,
       fixOnFix: 61,
       repeatedFiles: 66,
@@ -134,17 +137,167 @@ describe('buildTrainingPlan', () => {
     expect(plan.steps.map((step) => step.key)).toEqual(['collaboration', 'releaseFlow', 'quality']);
     expect(plan.steps[0].now).toContain('7 komentar review');
     expect(plan.steps[0].now).toContain('0,6 per bulan');
-    expect(plan.steps[0].done).toContain('Setiap bulan sampai Desember');
+    expect(plan.steps[0].done).toContain('sepanjang 1 Jan sampai 31 Des totalnya 68 komentar review di 68 MR rekan berbeda');
+    expect(plan.steps[0].done).toContain('Sekarang 7 komentar di 4 MR, kurang 61 komentar dan 64 MR.');
     expect(plan.steps[0].impact).toContain('0,11');
     expect(plan.steps[0].impact).toContain('0,67');
     expect(plan.steps[0].impact).toContain('1,34');
     expect(plan.steps[0].impact).toContain('13,8');
-    expect(plan.steps[1].done).toContain('Setiap bulan sampai Desember');
+    expect(plan.steps[1].done).toContain('100 persen commit sampai ke master dan minimal 12 poin alur per bulan');
+    expect(plan.steps[1].done).toContain('Sekarang 72,5 persen dan');
     expect(plan.steps[1].impact).toContain('0,75');
     expect(plan.steps[1].impact).toContain('0,07');
     expect(plan.steps[2].now).toContain('Perbaikan ulang kode sendiri 13 persen');
+    expect(plan.steps[2].done).toContain('potongan 0 poin, artinya skor 100.');
     expect(plan.steps[2].impact).toContain('0,89');
     expect(plan.steps[2].impact).toContain('10 poin');
+    for (const step of plan.steps) {
+      expect(step.done.startsWith('Selesai bila:')).toBe(false);
+      expect(step.done.startsWith('Target:')).toBe(false);
+    }
+  });
+
+  it('menyebut penyumbang potongan terbesar pada target Kualitas', () => {
+    const plan = buildTrainingPlan(
+      cardFixture({
+        quality: {
+          score: 60,
+          penalty: 40,
+          breakdown: [
+            { key: 'selfRework', label: 'Self-rework (≤21 hari)', count: 100, unit: 'baris', ratio: 13, ratioLabel: '13% baris ditambah', penalty: 30, maxPenalty: 30 },
+            { key: 'fixOnFix', label: 'Fix-atas-fix', count: 61, unit: 'commit', ratio: 6.1, ratioLabel: '6,1 / 100 commit', penalty: 10, maxPenalty: 20 },
+          ],
+        },
+      }),
+    );
+    const quality = plan.steps.find((step) => step.key === 'quality');
+    expect(quality?.done).toContain('Sekarang potongan 40 poin; penyumbang terbesar perbaikan ulang kode sendiri 30 poin (13 persen baris ditambah).');
+    expect(quality?.done).not.toContain('Self-rework');
+    expect(quality?.done).not.toContain('%');
+  });
+
+  it('menyebut periode jendela dan kebutuhan komentar pada langkah Kolaborasi', () => {
+    const scores90 = {
+      productivity: 100,
+      quality: 80,
+      skill: 54,
+      collaboration: 56,
+      consistency: 100,
+      releaseFlow: 84,
+    } as Record<ComponentKey, number>;
+    const plan = buildTrainingPlan(
+      cardFixture(
+        {
+          period: { start: '2026-09-10', end: '2026-12-09', days: 90, months: 3, ytd: false },
+          evidence: {
+            months: 2.96,
+            reviewActions: 12,
+            mrsReviewed: 8,
+            reviewsPerMonth: 4.1,
+            mrsReviewedPerMonth: 2.7,
+            mergedMrs: 18,
+            messageQuality: 70,
+            releasePointsPerMonth: 240,
+            releaseReachPct: 84,
+            selfReworkPct: 9.7,
+            fixOnFix: 0,
+            repeatedFiles: 3,
+            monthlyStability: 60,
+            activeWorkdayRatio: 80,
+            weeksWithCommit: 39,
+            totalWeeks: 43,
+            commits: 1350,
+            commitsPerMonth: 456,
+          },
+        } as Partial<Scorecard>,
+        scores90,
+      ),
+    );
+    const collaboration = plan.steps.find((step) => step.key === 'collaboration');
+    expect(collaboration?.done).toContain('dalam 3 bulan terakhir totalnya 18 komentar review di 18 MR rekan berbeda');
+    expect(collaboration?.done).toContain('Sekarang 12 komentar di 8 MR, kurang 6 komentar dan 10 MR.');
+    expect(collaboration?.done).not.toContain('bulan ini');
+    expect(plan.steps.filter((step) => step.key !== 'collaboration').every((step) => !step.done.startsWith('Target:'))).toBe(true);
+  });
+
+  it('menutup langkah Kolaborasi dengan sudah tercapai bila target periode terpenuhi', () => {
+    const scores = {
+      productivity: 100,
+      quality: 100,
+      skill: 100,
+      collaboration: 50,
+      consistency: 100,
+      releaseFlow: 100,
+    } as Record<ComponentKey, number>;
+    const plan = buildTrainingPlan(
+      cardFixture(
+        {
+          period: { start: '2026-12-01', end: '2026-12-09', days: 9, months: 0.3, ytd: false },
+          evidence: { months: 0.3, reviewActions: 6, mrsReviewed: 6, reviewsPerMonth: 6, mrsReviewedPerMonth: 6 },
+        } as Partial<Scorecard>,
+        scores,
+      ),
+    );
+    const collaboration = plan.steps.find((step) => step.key === 'collaboration');
+    expect(collaboration?.done).toContain('Sekarang 6 komentar di 6 MR, sudah tercapai.');
+  });
+
+  it('menulis target Skill, Konsistensi, dan Produktivitas dengan angka periode', () => {
+    const base = cardFixture();
+    const all = (value: number): Record<ComponentKey, number> => ({
+      productivity: value,
+      quality: value,
+      skill: value,
+      collaboration: value,
+      consistency: value,
+      releaseFlow: value,
+    });
+    const withScores = (scores: Record<ComponentKey, number>): Scorecard => ({
+      ...base,
+      scores,
+      components: base.components.map((component) => ({ ...component, score: scores[component.key] })),
+    });
+
+    const skillCard = withScores({ ...all(100), skill: 90 });
+    skillCard.skill = {
+      ...base.skill,
+      score: 90,
+      penalty: 10,
+      issues: [
+        { key: 'deepNesting', label: 'Nesting terlalu dalam', count: 10, per100: 2, status: 'warn', statusLabel: 'Perhatian', penalty: 10, countAfter: 10, countAfterExact: true },
+      ],
+    };
+    const skill = buildTrainingPlan(skillCard).steps[0];
+    expect(skill.key).toBe('skill');
+    expect(skill.done).toContain('Sekarang potongan 10 poin; terbesar nesting terlalu dalam 10 poin (2 per 100 baris).');
+
+    const consistencyCard = withScores({ ...all(100), consistency: 50 });
+    consistencyCard.period = { start: '2026-09-10', end: '2026-12-09', days: 90, months: 3, ytd: false };
+    consistencyCard.evidence = {
+      ...base.evidence,
+      weeksWithCommit: 10,
+      totalWeeks: 13,
+      activeWorkdayRatio: 70,
+      messageQuality: 80,
+      monthlyStability: 50,
+    };
+    const consistency = buildTrainingPlan(consistencyCard).steps[0];
+    expect(consistency.key).toBe('consistency');
+    expect(consistency.done).toContain('commit di semua 13 minggu, minimal 60 persen hari kerja, pesan commit 100 persen, dan stabilitas bulanan 100.');
+    expect(consistency.done).toContain('Sekarang 10 minggu, 70 persen, pesan commit 80 persen, stabilitas 50.');
+
+    const productivityCard = withScores({ ...all(100), productivity: 50 });
+    productivityCard.period = { start: '2026-09-10', end: '2026-12-09', days: 90, months: 3, ytd: false };
+    productivityCard.evidence = {
+      ...base.evidence,
+      months: 3,
+      commits: 60,
+      commitsPerMonth: 20,
+      mergedMrs: 3,
+    };
+    const productivity = buildTrainingPlan(productivityCard).steps[0];
+    expect(productivity.key).toBe('productivity');
+    expect(productivity.done).toContain('berarti 72 commit dan 6 MR dalam 3 bulan terakhir. Sekarang 60 commit dan 3 MR, kurang 12 commit dan 3 MR.');
   });
 
   it('memakai bahasa lugas tanpa simbol atau jargon lama', () => {
@@ -153,7 +306,7 @@ describe('buildTrainingPlan', () => {
       ...plan.steps.flatMap((step) => [step.now, step.done, step.impact]),
       plan.security.text,
     ].join(' ');
-    for (const banned of ['≈', '/bln', 'YTD', 'self-rework', 'fix-atas-fix', 'ceiling', 'jangkauan']) {
+    for (const banned of ['≈', '%', '/bln', 'YTD', 'self-rework', 'fix-atas-fix', 'ceiling', 'jangkauan']) {
       expect(text).not.toContain(banned);
     }
   });
@@ -175,7 +328,11 @@ describe('buildTrainingPlan', () => {
             months: 1,
             reviewsPerMonth: 0.2,
             reviewActions: 2,
+            mrsReviewed: 1,
             mrsReviewedPerMonth: 0.1,
+            mergedMrs: 2,
+            messageQuality: 80,
+            releasePointsPerMonth: 140,
             releaseReachPct: 65,
             selfReworkPct: 7,
             fixOnFix: 0,

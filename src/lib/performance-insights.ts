@@ -5,6 +5,7 @@
  */
 import { ISSUE_MAX_PENALTY, ISSUE_THRESHOLDS } from "./code-issues";
 import { COMPONENT_LABELS, ROLE_TARGETS, type ComponentKey, type Scorecard } from "./scoring";
+import { RELEASE_TARGET_POINTS_PER_MONTH } from "./talent-report";
 
 export type LeverSpeed = "cepat" | "sedang" | "lambat" | "tertahan";
 
@@ -75,6 +76,20 @@ export const RAPOR_2026_12_08 = {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+
+/** ratioLabel dari scoring memakai titik desimal dan simbol persen; kartu ini memakai koma dan kata. */
+const commaDecimal = (text: string) =>
+  text.replace(/%/g, " persen ").replace(/\s+/g, " ").trim().replace(/(\d)\.(\d)(?!\d)/g, "$1,$2");
+
+/** Label potongan kualitas dalam bahasa sehari-hari (label data masih memakai jargon). */
+const QUALITY_PLAIN_LABELS: Record<string, string> = {
+  selfRework: "perbaikan ulang kode sendiri",
+  selfBugFix: "perbaikan bug sendiri",
+  fixOnFix: "perbaikan yang menimpa perbaikan sebelumnya",
+  repeatedFix: "file yang diperbaiki berulang",
+  backAndForth: "baris yang bolak-balik",
+  revert: "commit revert",
+};
 
 function blockedIssueOf(card: Scorecard): BlockedLever | undefined {
   const blocked = [...card.skill.issues]
@@ -188,6 +203,7 @@ function stepOf(card: Scorecard, lever: ScoreLever): TrainingStep | null {
     : card.period.days <= 31
       ? "bulan ini"
       : `dalam ${Math.max(1, Math.round(months))} bulan terakhir`;
+  const periodSpan = isYtd ? "sepanjang 1 Jan sampai 31 Des" : span;
   const cap = lever.ceilingGain;
   const capPerMonth = round2(cap / months);
   const base = {
@@ -199,14 +215,19 @@ function stepOf(card: Scorecard, lever: ScoreLever): TrainingStep | null {
   switch (lever.key) {
     case "collaboration": {
       const monthlyHalf = round2((50 * (lever.weight / 100)) / months);
+      const need = Math.ceil(ROLE_TARGETS.reviewPerMonth * months);
+      const missingComments = Math.max(0, need - evidence.reviewActions);
+      const missingMrs = Math.max(0, need - evidence.mrsReviewed);
+      const closing =
+        missingComments === 0 && missingMrs === 0
+          ? "sudah tercapai."
+          : `kurang ${missingComments} komentar dan ${missingMrs} MR.`;
       return {
         ...base,
         now: `${span} kamu menulis ${fmt(evidence.reviewActions)} komentar review, sekitar ${fmt(evidence.reviewsPerMonth)} per bulan.`,
-        done: isYtd
-          ? `Setiap bulan sampai Desember: ${ROLE_TARGETS.reviewPerMonth} MR rekan berbeda punya komentar darimu, plus ${ROLE_TARGETS.reviewPerMonth} komentar review.`
-          : `${ROLE_TARGETS.reviewPerMonth} MR rekan berbeda punya komentar darimu bulan ini.`,
+        done: `${periodSpan} totalnya ${need} komentar review di ${need} MR rekan berbeda. Sekarang ${fmt(evidence.reviewActions)} komentar di ${fmt(evidence.mrsReviewed)} MR, ${closing}`,
         impact: isYtd
-          ? `Tiap komentar menambah sekitar ${fmt(lever.gainPerUnit ?? 0)} skor. Satu bulan dengan ${ROLE_TARGETS.reviewPerMonth} komentar saja menambah sekitar ${fmt(monthlyHalf)} poin; dengan ${ROLE_TARGETS.reviewPerMonth} komentar dan ${ROLE_TARGETS.mrReviewedPerMonth} MR sekitar ${fmt(round2(monthlyHalf * 2))} poin. Batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
+          ? `Tiap komentar menambah sekitar ${fmt(lever.gainPerUnit ?? 0)} skor. Satu bulan dengan ${ROLE_TARGETS.reviewPerMonth} komentar saja menambah sekitar ${fmt(monthlyHalf)} poin skor total; dengan ${ROLE_TARGETS.reviewPerMonth} komentar dan ${ROLE_TARGETS.mrReviewedPerMonth} MR sekitar ${fmt(round2(monthlyHalf * 2))} poin skor total. Batas paling tinggi sepanjang tahun ${fmt(cap)} poin. Komponen ini baru 100 bila kedua angka terpenuhi.`
           : `Tiap komentar di MR berbeda menambah sekitar ${fmt(lever.gainPerUnit ?? 0)} skor. Batas paling tinggi komponen ini ${fmt(cap)} poin.`,
       };
     }
@@ -214,65 +235,72 @@ function stepOf(card: Scorecard, lever: ScoreLever): TrainingStep | null {
       return {
         ...base,
         now: `Perbaikan ulang kode sendiri ${fmt(evidence.selfReworkPct)} persen dari baris tambahan, ${fmt(evidence.fixOnFix)} perbaikan yang menimpa perbaikan sebelumnya, dan ${fmt(evidence.repeatedFiles)} file diperbaiki berulang.`,
-        done: isYtd
-          ? "Setiap bulan sampai Desember: perbaikan ulang kode sendiri di bawah 5 persen dan tidak ada perbaikan yang menimpa perbaikan sebelumnya."
-          : "Perbaikan ulang kode sendiri di bawah 5 persen dan tidak ada perbaikan yang menimpa perbaikan sebelumnya bulan ini.",
+        done: (() => {
+          const top = [...card.quality.breakdown]
+            .filter((item) => item.penalty > 0)
+            .sort((a, b) => b.penalty - a.penalty)[0];
+          if (!top) return "potongan 0 poin, artinya skor 100.";
+          return `potongan 0 poin, artinya skor 100. Sekarang potongan ${fmt(card.quality.penalty)} poin; penyumbang terbesar ${QUALITY_PLAIN_LABELS[top.key] ?? top.label.toLowerCase()} ${fmt(top.penalty)} poin (${commaDecimal(top.ratioLabel)}).`;
+        })(),
         impact: isYtd
           ? `Satu bulan bersih menggeser rata-rata tahunan sekitar ${fmt(capPerMonth)} poin; batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
           : `Batas paling tinggi komponen ini ${fmt(cap)} poin, biasanya baru terasa setelah 1 sampai 2 bulan.`,
       };
     case "releaseFlow": {
-      const nextReach = Math.min(100, Math.round(evidence.releaseReachPct + 10));
       const gain10 = round2((lever.gainPerUnit ?? 0) * 10);
       return {
         ...base,
         now: `${fmt(evidence.releaseReachPct)} persen commit sampai ke master.`,
-        done: isYtd
-          ? `Setiap bulan sampai Desember: minimal ${nextReach} persen commit bulan itu sampai ke master.`
-          : `Minimal ${nextReach} persen commit bulan ini sampai ke master.`,
+        done: `100 persen commit sampai ke master dan minimal ${fmt(RELEASE_TARGET_POINTS_PER_MONTH)} poin alur per bulan. Sekarang ${fmt(evidence.releaseReachPct)} persen dan ${fmt(evidence.releasePointsPerMonth)} poin per bulan.`,
         impact: isYtd
           ? `Tiap tambahan 10 persen commit yang sampai ke master menambah sekitar ${fmt(gain10)} skor bila bertahan. Satu bulan saja menggeser rata-rata tahunan sekitar ${fmt(round2(gain10 / months))} poin; batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
           : `Tiap tambahan 10 persen commit yang sampai ke master menambah sekitar ${fmt(gain10)} skor. Batas paling tinggi komponen ini ${fmt(cap)} poin.`,
       };
     }
-    case "consistency":
+    case "consistency": {
+      const stabilityIncluded = card.period.months >= 2;
       return {
         ...base,
         now: `${fmt(evidence.weeksWithCommit)} dari ${fmt(evidence.totalWeeks)} minggu ada commit, dan ${fmt(evidence.activeWorkdayRatio)} persen hari kerja ada commit.`,
-        done: isYtd
-          ? "Setiap bulan sampai Desember: ada commit di minimal 60 persen hari kerja dan tidak ada minggu kosong."
-          : "Ada commit di minimal 60 persen hari kerja dan tidak ada minggu kosong bulan ini.",
+        done: `commit di semua ${fmt(evidence.totalWeeks)} minggu, minimal 60 persen hari kerja, pesan commit 100 persen${stabilityIncluded ? ", dan stabilitas bulanan 100" : ""}. Sekarang ${fmt(evidence.weeksWithCommit)} minggu, ${fmt(evidence.activeWorkdayRatio)} persen, pesan commit ${fmt(evidence.messageQuality)} persen${stabilityIncluded ? `, stabilitas ${fmt(evidence.monthlyStability)}` : ""}.`,
         impact: isYtd
           ? `Satu bulan belum langsung menaikkan skor; batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
           : `Batas paling tinggi komponen ini ${fmt(cap)} poin dan skornya bergerak bulanan.`,
       };
+    }
     case "skill": {
       const top = [...card.skill.issues]
-        .filter((issue) => issue.count > 0)
+        .filter((issue) => issue.penalty > 0)
         .sort((a, b) => b.penalty - a.penalty)[0];
-      const threshold = top ? ISSUE_THRESHOLDS[top.key].critical : 0;
       return {
         ...base,
         now: `Temuan statis memotong ${fmt(card.skill.penalty)} poin${top ? `; ${top.label.toLowerCase()} ${fmt(top.per100)} per 100 baris` : ""}.`,
-        done: isYtd
-          ? `Setiap bulan sampai Desember: ${top ? top.label : "temuan statis"} di bawah ${threshold} per 100 baris.`
-          : `${top ? top.label : "Temuan statis"} di bawah ${threshold} per 100 baris.`,
+        done: top
+          ? `potongan temuan 0 poin, artinya skor 100. Sekarang potongan ${fmt(card.skill.penalty)} poin; terbesar ${top.label.toLowerCase()} ${fmt(top.penalty)} poin (${fmt(top.per100)} per 100 baris).`
+          : "potongan temuan 0 poin, artinya skor 100.",
         impact: isYtd
           ? `Satu bulan bersih menggeser rata-rata tahunan sekitar ${fmt(capPerMonth)} poin; batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
           : `Batas paling tinggi komponen ini ${fmt(cap)} poin.`,
       };
     }
-    case "productivity":
+    case "productivity": {
+      const needCommits = Math.ceil(ROLE_TARGETS.commitPerMonth * months);
+      const needMrs = Math.ceil(ROLE_TARGETS.mrMergedPerMonth * months);
+      const missingCommits = Math.max(0, needCommits - evidence.commits);
+      const missingMrs = Math.max(0, needMrs - evidence.mergedMrs);
+      const closing =
+        missingCommits === 0 && missingMrs === 0
+          ? "sudah tercapai."
+          : `kurang ${fmt(missingCommits)} commit dan ${fmt(missingMrs)} MR.`;
       return {
         ...base,
         now: `${fmt(evidence.commitsPerMonth)} commit per bulan.`,
-        done: isYtd
-          ? `Setiap bulan sampai Desember: minimal ${ROLE_TARGETS.commitPerMonth} commit dan ${ROLE_TARGETS.mrMergedPerMonth} MR yang digabungkan.`
-          : `Minimal ${ROLE_TARGETS.commitPerMonth} commit dan ${ROLE_TARGETS.mrMergedPerMonth} MR yang digabungkan per bulan.`,
+        done: `${fmt(ROLE_TARGETS.commitPerMonth)} commit dan ${fmt(ROLE_TARGETS.mrMergedPerMonth)} MR tergabung per bulan, berarti ${fmt(needCommits)} commit dan ${fmt(needMrs)} MR ${periodSpan}. Sekarang ${fmt(evidence.commits)} commit dan ${fmt(evidence.mergedMrs)} MR, ${closing}`,
         impact: isYtd
           ? `Satu bulan sesuai target menjaga rata-rata tahunan; batas paling tinggi sepanjang tahun ${fmt(cap)} poin.`
           : `Batas paling tinggi komponen ini ${fmt(cap)} poin.`,
       };
+    }
     default:
       return null;
   }
