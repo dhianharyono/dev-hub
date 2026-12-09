@@ -276,10 +276,16 @@ export function loadScorecard(days: number, endDate = new Date()) {
 
   const events = d
     .prepare(
-      `SELECT created_at, action, project_id, ref, noteable_type
-       FROM gl_events WHERE datetime(created_at) BETWEEN datetime(?) AND datetime(?)`,
+      `SELECT e.created_at, e.action, e.project_id, e.ref, e.noteable_type, e.target_iid, e.note_type,
+         CASE WHEN EXISTS (
+           SELECT 1 FROM gl_mrs m
+           WHERE m.project_id = e.project_id AND m.iid = e.target_iid
+             AND m.role = 'author' AND lower(m.author) IN (${[...names].map(() => "?").join(",") || "''"})
+         ) THEN 1 ELSE 0 END AS mr_own
+       FROM gl_events e
+       WHERE datetime(e.created_at) BETWEEN datetime(?) AND datetime(?)`,
     )
-    .all(startIso, endIso) as unknown as ScoreEvent[];
+    .all(...names, startIso, endIso) as unknown as ScoreEvent[];
 
   const files = d
     .prepare(

@@ -173,6 +173,12 @@ export function db(): DatabaseSync {
     try {
       d.exec("ALTER TABLE gl_events ADD COLUMN commit_count INTEGER;");
     } catch {}
+    try {
+      d.exec("ALTER TABLE gl_events ADD COLUMN target_iid INTEGER;");
+    } catch {}
+    try {
+      d.exec("ALTER TABLE gl_events ADD COLUMN note_type TEXT;");
+    } catch {}
     globalForDb.__devhubDb = d;
   }
   return globalForDb.__devhubDb;

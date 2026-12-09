@@ -18,6 +18,7 @@ const emptyRework = (): ReworkAnalysis => ({
   backAndForthLines: 0,
   fixOnFixCommits: 0,
   fixOnFixLines: 0,
+  repeatedFixCommits: 0,
   repeatedFixFiles: [],
   hotspots: [],
   revertCount: 0,

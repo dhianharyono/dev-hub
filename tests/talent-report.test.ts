@@ -79,8 +79,8 @@ describe("Rapor Talent: alur rilis", () => {
 
   it("scores volume and production reach", () => {
     expect(scoreReleaseFlow(0, 0)).toBe(0);
-    expect(scoreReleaseFlow(300, 0.75)).toBe(100);
-    expect(scoreReleaseFlow(150, 0.75)).toBe(70);
+    expect(scoreReleaseFlow(12, 1)).toBe(100);
+    expect(scoreReleaseFlow(6, 0.5)).toBe(50);
   });
 });
 

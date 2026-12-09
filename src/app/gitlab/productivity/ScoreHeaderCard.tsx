@@ -116,7 +116,7 @@ export function ScoreHeaderCard({ card, userName }: ScoreHeaderCardProps) {
             <p className='text-[10.5px] text-slate-400 mt-1.5 leading-relaxed'>
               {reached
                 ? `Target tercapai. Potensi maksimal +${card.potential.toMax.toLocaleString('id-ID')} poin.`
-                : `Butuh +${gap} poin. Potensi dari komponen di bawah +${card.potential.toTarget.toLocaleString('id-ID')} poin.`}
+                : `Butuh +${gap} poin ke target ${target}. Bila semua komponen di bawah target naik ke ${target}, skor total +${card.potential.toTarget.toLocaleString('id-ID')} poin.`}
             </p>
           </div>
         </div>

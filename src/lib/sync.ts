@@ -50,8 +50,9 @@ interface GLEvent {
   created_at: string;
   action_name: string;
   target_type: string | null;
+  target_iid?: number | null;
   project_id: number | null;
-  note?: { noteable_type?: string };
+  note?: { noteable_type?: string; noteable_iid?: number; type?: string | null };
   push_data?: { ref?: string; commit_count?: number };
 }
 interface GLMR {
@@ -284,10 +285,10 @@ async function runSync(days: number, full: boolean) {
   st.phase = "Aktivitas (events)";
   const events = await glAll<GLEvent>(`/users/${me.id}/events?after=${since.slice(0, 10)}&sort=asc`, 100);
   const insEvent = d.prepare(
-    "INSERT OR REPLACE INTO gl_events(id, created_at, action, target_type, project_id, noteable_type, ref, commit_count) VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT OR REPLACE INTO gl_events(id, created_at, action, target_type, project_id, noteable_type, ref, commit_count, target_iid, note_type) VALUES (?,?,?,?,?,?,?,?,?,?)",
   );
   for (const e of events)
-    insEvent.run(e.id, e.created_at, e.action_name, e.target_type, e.project_id, e.note?.noteable_type ?? null, e.push_data?.ref ?? null, e.push_data?.commit_count ?? null);
+    insEvent.run(e.id, e.created_at, e.action_name, e.target_type, e.project_id, e.note?.noteable_type ?? null, e.push_data?.ref ?? null, e.push_data?.commit_count ?? null, e.note?.noteable_iid ?? e.target_iid ?? null, e.note?.type ?? null);
   log(`${events.length} event`);
 
   // 2. Projects - only ones I'm a member of with activity + ones from my events (avoids 403 spam)

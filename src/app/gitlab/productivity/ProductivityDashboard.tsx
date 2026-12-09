@@ -6,7 +6,7 @@ import type { Scorecard } from '@/lib/scoring';
 import type { WorklifeBalance } from '@/lib/stats';
 import { ScoreHeaderCard } from './ScoreHeaderCard';
 import { ComponentScoreGrid } from './ComponentScoreGrid';
-import { ActionPriorityCard } from './ActionPriorityCard';
+import { ScoreLeversCard } from './ScoreLeversCard';
 import { HotspotTableCard } from './HotspotTableCard';
 import { RecurringIssuesCard } from './RecurringIssuesCard';
 import { LanguageSkillCard } from './LanguageSkillCard';
@@ -99,7 +99,7 @@ export function ProductivityDashboard({ days }: ProductivityDashboardProps) {
     <div className='flex flex-col gap-6'>
       <ScoreHeaderCard card={data} userName={data.user?.name} />
       <ComponentScoreGrid card={data} />
-      <ActionPriorityCard card={data} />
+      <ScoreLeversCard card={data} />
       <div className='grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch'>
         <StaticIssuesCard card={data} days={days} />
         <ReviewCodeCard card={data} worklife={data.worklife} />

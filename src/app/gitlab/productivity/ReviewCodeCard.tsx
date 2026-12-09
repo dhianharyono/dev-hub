@@ -1,186 +1,53 @@
-import type { ReviewInsight } from '@/lib/commit-review';
-import { buildPerformanceInsights } from '@/lib/performance-insights';
+import { RAPOR_2026_12_08, buildTrainingPlan } from '@/lib/performance-insights';
 import type { Scorecard } from '@/lib/scoring';
 import type { WorklifeBalance } from '@/lib/stats';
-import { ScorePending } from './ScorePending';
+import { TrainingPlanSection } from './TrainingPlanSection';
+import { WorklifeBalanceSection } from './WorklifeBalanceSection';
 
 interface ReviewCodeCardProps {
   card: Scorecard;
   worklife?: WorklifeBalance;
 }
 
-const TONE_BADGE: Record<ReviewInsight['tone'], string> = {
-  good: 'badge-green',
-  warn: 'badge-amber',
-  info: 'badge-cyan',
-};
-
-const TONE_ICON: Record<ReviewInsight['tone'], string> = {
-  good: '▲',
-  warn: '!',
-  info: 'ℹ',
-};
-
-function WorklifeRow({
-  tone,
-  icon,
-  children,
-}: {
-  tone: ReviewInsight['tone'];
-  icon: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className='flex items-start gap-2.5'>
-      <span
-        className={`badge ${TONE_BADGE[tone]} shrink-0 text-xs px-2 py-0.5 rounded-md`}
-      >
-        {icon}
-      </span>
-      <span className='text-xs sm:text-[12.5px] text-slate-600 leading-relaxed font-normal'>
-        {children}
-      </span>
-    </div>
-  );
-}
-
-function WorklifeSection({ worklife }: { worklife: WorklifeBalance }) {
-  const {
-    officePct,
-    officeCommits,
-    lateNightPct,
-    lateNightCommits,
-    weekendDays,
-    weekendCommits,
-    peakHour,
-  } = worklife;
-
-  let balanceLabel = 'Ritme Teratur & Sehat';
-  let balanceTone: ReviewInsight['tone'] = 'good';
-  if (lateNightPct > 20) {
-    balanceTone = 'warn';
-    balanceLabel = 'Kelelahan Tinggi (Fatigue)';
-  } else if (lateNightPct > 10 || weekendDays > 4) {
-    balanceTone = 'warn';
-    balanceLabel = 'Perlu Rehat Ekstra';
-  }
-
-  return (
-    <div className='pt-4 mt-3 border-t border-border flex flex-col'>
-      <div className='card-title flex items-center justify-between gap-2 mb-2.5'>
-        <span>Work-Life Balance</span>
-        <span
-          className={`badge ${TONE_BADGE[balanceTone]} text-[11px] font-bold`}
-        >
-          {balanceLabel}
-        </span>
-      </div>
-
-      <div className='flex flex-col gap-2.5'>
-        <WorklifeRow tone='info' icon='ℹ'>
-          <strong>
-            Jam normal ({officePct}% · {officeCommits} commit)
-          </strong>
-          : Puncak aktivitas di sekitar pk {peakHour}:00. Manfaatkan rentang ini
-          sebagai <em>deep work window</em> untuk pekerjaan yang butuh fokus.
-        </WorklifeRow>
-
-        {lateNightCommits > 0 ? (
-          <WorklifeRow tone='warn' icon='!'>
-            <strong>
-              Larut malam ({lateNightPct}% · {lateNightCommits} commit)
-            </strong>
-            : Ada commit di jam istirahat malam (pk 22:00–06:00). Coding larut
-            malam berulang menurunkan energi. Tetapkan batas push sebelum pk
-            21:00.
-          </WorklifeRow>
-        ) : (
-          <WorklifeRow tone='good' icon='▲'>
-            <strong>Larut malam (0%)</strong>: Tidak ada commit di atas pk
-            22:00. Ritme tidur terjaga, pertahankan.
-          </WorklifeRow>
-        )}
-
-        {weekendDays > 0 ? (
-          <WorklifeRow tone='info' icon='ℹ'>
-            <strong>
-              Akhir pekan ({weekendDays} hari · {weekendCommits} commit)
-            </strong>
-            : Dedikasi tinggi, tapi sisihkan akhir pekan untuk <em>recharge</em>{' '}
-            agar performa sprint berikutnya tetap prima.
-          </WorklifeRow>
-        ) : (
-          <WorklifeRow tone='good' icon='▲'>
-            <strong>Akhir pekan (0 hari)</strong>: Hari kerja rapi tanpa commit
-            di akhir pekan.
-          </WorklifeRow>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function PerformanceSection({ card }: { card: Scorecard }) {
-  const insights = buildPerformanceInsights(card);
-  if (insights.length === 0) return null;
-
-  return (
-    <div className='pt-4 mt-3 border-t border-border flex flex-col'>
-      <div className='card-title mb-2.5'>
-        <span>Peluang Naik Skor</span>
-      </div>
-      <div className='flex flex-col gap-2.5'>
-        {insights.map((insight, index) => (
-          <div key={index} className='flex items-start gap-2.5'>
-            <span
-              className={`badge ${TONE_BADGE[insight.tone]} shrink-0 text-xs px-2 py-0.5 rounded-md`}
-            >
-              {TONE_ICON[insight.tone]}
-            </span>
-            <span className='text-xs sm:text-[12.5px] text-slate-600 leading-relaxed font-normal'>
-              {insight.text}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 
 export function ReviewCodeCard({ card, worklife }: ReviewCodeCardProps) {
-  const { score, insights } = card.review;
+  const plan = buildTrainingPlan(card);
 
   return (
     <section
       className='card animate-fade-up h-full flex flex-col'
-      aria-labelledby='review-code-title'
+      aria-labelledby='training-plan-title'
     >
-      <div className='card-title' id='review-code-title'>
-        <span>Insight</span>
+      <div className='card-title' id='training-plan-title'>
+        <span>Rencana Latihan</span>
+        {plan.steps.length > 0 && (
+          <span className='badge badge-violet xs'>{plan.steps.length} langkah</span>
+        )}
       </div>
 
-      {score === null ? (
-        <ScorePending description='Belum ada commit yang dinilai Gemini. Review berjalan otomatis saat sinkronisasi GitLab, maksimal 20 commit per siklus.' />
-      ) : (
-        <div className='flex flex-col gap-2.5'>
-          {insights.map((insight, index) => (
-            <div key={index} className='flex items-start gap-2.5'>
-              <span
-                className={`badge ${TONE_BADGE[insight.tone]} shrink-0 text-xs px-2 py-0.5 rounded-md`}
-              >
-                {TONE_ICON[insight.tone]}
-              </span>
-              <span className='text-xs sm:text-[12.5px] text-slate-600 leading-relaxed font-normal'>
-                {insight.text}
-              </span>
-            </div>
-          ))}
-        </div>
+      {plan.steps.length === 0 && (
+        <p className='text-[12.5px] text-slate-muted leading-relaxed'>
+          Semua komponen skor sudah di plafon. Pertahankan ritme; blok keamanan
+          tetap perlu dicek.
+        </p>
       )}
 
-      <PerformanceSection card={card} />
+      <TrainingPlanSection plan={plan} />
 
-      {worklife && <WorklifeSection worklife={worklife} />}
+      {worklife && <WorklifeBalanceSection worklife={worklife} />}
+
+      <p className='text-[10px] text-slate-400 mt-3 leading-relaxed'>
+        Bukan penilaian resmi. Rapor Talent 8 Des 2026:{' '}
+        {RAPOR_2026_12_08.overall} ({RAPOR_2026_12_08.grade}). Data lokal per{' '}
+        {fmtDate(card.period.end)}.
+      </p>
     </section>
   );
 }

@@ -59,7 +59,7 @@ describe('Mesin skor: bobot dan skala', () => {
     expect(Object.values(COMPONENT_WEIGHTS).reduce((sum, value) => sum + value, 0)).toBe(100);
   });
 
-  it('mereproduksi skor keseluruhan 60 dari komponen pembanding PDF', () => {
+  it('mereproduksi skor keseluruhan 65 dari komponen Rapor Talent 8 Des 2026', () => {
     const overall = Math.round(
       (PDF_REFERENCE.productivity * COMPONENT_WEIGHTS.productivity +
         PDF_REFERENCE.quality * COMPONENT_WEIGHTS.quality +
@@ -94,6 +94,35 @@ describe('Mesin skor: self-rework', () => {
       file(2, { sha: 'c', added_hashes: '[]', deleted_hashes: '["h2"]' }),
     ];
     expect(computeSelfReworkLines(files, commitAt)).toBe(1);
+  });
+});
+
+describe('Mesin skor: commit kembar dan minggu kalender', () => {
+  it('menghitung cherry-pick berjudul berbeda sebagai satu commit', () => {
+    const commits = [
+      commit(0, { sha: 'a', title: 'feat(scope): tambah filter' }),
+      commit(1, { sha: 'b', title: 'feat(scope): tambah filter (cherry picked)' }),
+    ];
+    const files = [
+      file(0, { sha: 'a', added_hashes: '["baris-1"]' }),
+      file(1, { sha: 'b', added_hashes: '["baris-1"]' }),
+    ];
+    const card = computeScorecard({ start, end, commits, files, mrs: [], events: [], reaches: [] });
+    expect(card.evidence.commits).toBe(1);
+  });
+
+  it('menghitung minggu kalender sebagian pada penyebut konsistensi', () => {
+    const card = computeScorecard({
+      start,
+      end: new Date('2026-01-15T00:00:00+07:00'),
+      commits: [commit(0)],
+      files: [file(0)],
+      mrs: [],
+      events: [],
+      reaches: [],
+    });
+    expect(card.evidence.weeksWithCommit).toBe(1);
+    expect(card.evidence.totalWeeks).toBe(3);
   });
 });
 

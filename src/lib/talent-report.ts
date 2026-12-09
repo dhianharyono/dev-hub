@@ -63,8 +63,8 @@ export const BRANCH_POINTS = 1;
 export const CARRIED_FACTOR = 0.5;
 
 /** Target for a full release-flow score, calibrated from team distribution. */
-export const RELEASE_TARGET_POINTS_PER_MONTH = 300;
-export const RELEASE_TARGET_REACH_RATE = 0.75;
+export const RELEASE_TARGET_POINTS_PER_MONTH = 12;
+export const RELEASE_TARGET_REACH_RATE = 1;
 export const FIX_ON_FIX_WINDOW_DAYS = 45;
 
 /** Finding status thresholds, calibrated from the reference reports. */
@@ -263,8 +263,10 @@ export interface ReleaseFlowInput {
 }
 
 export function scoreReleaseFlow(pointsPerMonth: number, reachRate: number): number {
-  const volume = Math.min(pointsPerMonth / RELEASE_TARGET_POINTS_PER_MONTH, 1) * 60;
-  const reach = Math.min(reachRate / RELEASE_TARGET_REACH_RATE, 1) * 40;
+  // Bobot volume dan jangkauan dibuat sama supaya cocok dengan laporan Rapor
+  // Talent 8 Des 2026 (poin 153,9/bulan, jangkauan 73,3% menghasilkan 87).
+  const volume = Math.min(pointsPerMonth / RELEASE_TARGET_POINTS_PER_MONTH, 1) * 50;
+  const reach = Math.min(reachRate / RELEASE_TARGET_REACH_RATE, 1) * 50;
   return Math.round(Math.max(0, Math.min(100, volume + reach)));
 }
 

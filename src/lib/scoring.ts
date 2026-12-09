@@ -72,15 +72,16 @@ export const COMPONENT_LABELS: Record<ComponentKey, string> = {
   releaseFlow: "Alur Rilis",
 };
 
-/** Nilai pembanding dari PDF Ranking Talent (Dhian, YTD 1 Jan – 20 Nov 2026). */
+/** Nilai pembanding Rapor Talent 8 Des 2026 (Dhian, YTD 1 Jan – 8 Des 2026). */
 export const PDF_REFERENCE = {
-  productivity: 73,
-  quality: 59,
-  skill: 48,
-  collaboration: 26,
-  consistency: 88,
-  releaseFlow: 70,
-  overall: 60,
+  period: "1 Jan – 8 Des 2026",
+  productivity: 100,
+  quality: 60,
+  skill: 46,
+  collaboration: 8,
+  consistency: 89,
+  releaseFlow: 87,
+  overall: 65,
 } as const;
 
 export const TARGET_SCORE = 70;
@@ -89,6 +90,14 @@ export const TARGET_SCORE = 70;
 export function targetOfScore(score: number): number {
   return Math.min(100, Math.max(10, Math.ceil(score / 10) * 10));
 }
+
+/** Target role Frontend Engineer pada Rapor Talent (per bulan). */
+export const ROLE_TARGETS = {
+  commitPerMonth: 24,
+  mrMergedPerMonth: 2,
+  reviewPerMonth: 6,
+  mrReviewedPerMonth: 6,
+} as const;
 
 /** Target tindak lanjut yang dipakai kartu Prioritas Aksi (bukan angka UI). */
 export const FOLLOW_UP_TARGETS = {
@@ -116,6 +125,11 @@ export interface ScoreCommit extends FlowCommit {
 
 export interface ScoreEvent extends FlowEvent {
   noteable_type: string | null;
+  /** IID MR/target GitLab; dipakai memisahkan MR sendiri dari MR rekan. */
+  target_iid?: number | null;
+  note_type?: string | null;
+  /** 1 bila MR yang dikomentari/di-approve adalah MR milik sendiri. */
+  mr_own?: number | null;
 }
 
 export interface ScoreFile extends CommitFileRow {
@@ -197,6 +211,8 @@ export interface ScoreEvidence {
   scannedLines: number;
   reviewActions: number;
   reviewsPerMonth: number;
+  mrsReviewed: number;
+  mrsReviewedPerMonth: number;
   mrsCreated: number;
   mrsCreatedPerMonth: number;
   monthlyStability: number;
@@ -256,7 +272,7 @@ export interface SkillDetail {
 }
 
 export interface QualityPenaltyItem {
-  key: "selfRework" | "fixOnFix" | "repeatedFix" | "backAndForth" | "revert";
+  key: "selfRework" | "selfBugFix" | "fixOnFix" | "repeatedFix" | "backAndForth" | "revert";
   label: string;
   count: number;
   unit: string;
@@ -345,11 +361,6 @@ function inRange(iso: string | null, start: Date, end: Date): boolean {
   if (!iso) return false;
   const t = new Date(iso).getTime();
   return t >= start.getTime() && t <= end.getTime();
-}
-
-function isWeekday(day: string): boolean {
-  const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
-  return dow !== 0 && dow !== 6;
 }
 
 function lastDayOfMonth(ym: string): string {
@@ -505,7 +516,8 @@ export function computeSelfReworkLines(
 ): number {
   const byFile = new Map<string, FileHistoryEntry[]>();
   for (const file of files) {
-    const list = byFile.get(file.path) ?? [];
+    const key = `${file.project_id}:${file.path}`;
+    const list = byFile.get(key) ?? [];
     list.push({
       sha: file.sha,
       at: commitAt.get(file.sha) ?? 0,
@@ -515,7 +527,7 @@ export function computeSelfReworkLines(
       deleted: parseHashes(file.deleted_hashes),
       lines: file.added + file.deleted,
     });
-    byFile.set(file.path, list);
+    byFile.set(key, list);
   }
   let lines = 0;
   for (const list of byFile.values()) {
@@ -545,6 +557,7 @@ export interface ReworkAnalysis {
   backAndForthLines: number;
   fixOnFixCommits: number;
   fixOnFixLines: number;
+  repeatedFixCommits: number;
   repeatedFixFiles: RepeatedFixFile[];
   hotspots: HotspotFile[];
   revertCount: number;
@@ -564,18 +577,19 @@ export function analyzeRework(files: ScoreFile[], commits: ScoreCommit[]): Rewor
   for (const file of files) {
     const commit = commitBySha.get(file.sha);
     if (!commit) continue;
+    const key = `${file.project_id}:${file.path}`;
     const entry: FileHistoryEntry = {
       sha: file.sha,
       at: new Date(commit.authored_at).getTime(),
       isFix: Boolean(commit.is_fix),
-      fixLike: isFixLikeCommit(commit),
+      fixLike: Boolean(commit.is_fix),
       added: parseHashes(file.added_hashes),
       deleted: parseHashes(file.deleted_hashes),
       lines: file.added + file.deleted,
     };
-    const list = byPath.get(file.path) ?? [];
+    const list = byPath.get(key) ?? [];
     list.push(entry);
-    byPath.set(file.path, list);
+    byPath.set(key, list);
   }
 
   let selfReworkLines = 0;
@@ -584,13 +598,15 @@ export function analyzeRework(files: ScoreFile[], commits: ScoreCommit[]): Rewor
   const fixOnFixShas = new Set<string>();
   const selfBugFixShas = new Set<string>();
   const repeatedFixFiles: RepeatedFixFile[] = [];
+  const repeatedFixShas = new Set<string>();
   const hotspots: HotspotFile[] = [];
   const fixOnFixFiles: ReworkFileEvidence[] = [];
   const backAndForthFiles: ReworkFileEvidence[] = [];
   const selfReworkExamples: ReworkPairExample[] = [];
   const fixOnFixExamples: ReworkPairExample[] = [];
 
-  for (const [path, list] of byPath) {
+  for (const [key, list] of byPath) {
+    const path = key.slice(key.indexOf(":") + 1);
     list.sort((a, b) => a.at - b.at);
     const stats = analyzeFileHistory(list);
     selfReworkLines += stats.rework;
@@ -625,6 +641,7 @@ export function analyzeRework(files: ScoreFile[], commits: ScoreCommit[]): Rewor
         kind: avgLines <= 20 ? "perbaikan kecil rutin" : "perbaikan berulang",
         shas: fixes.map((entry) => entry.sha),
       });
+      for (const entry of fixes) repeatedFixShas.add(entry.sha);
     }
 
     if (!NON_CODE_HOTSPOT_RE.test(path)) {
@@ -657,6 +674,7 @@ export function analyzeRework(files: ScoreFile[], commits: ScoreCommit[]): Rewor
     backAndForthLines,
     fixOnFixCommits: fixOnFixShas.size,
     fixOnFixLines,
+    repeatedFixCommits: repeatedFixShas.size,
     repeatedFixFiles,
     hotspots,
     revertCount,
@@ -806,12 +824,12 @@ function buildActions(
     },
     collaboration: {
       title: "Kolaborasi: review MR rekan dan buat MR sendiri",
-      detail: `${withTarget("collaboration")} — ${evidence.reviewActions} aksi review, ${evidence.mrsCreated} MR dibuat (${fmtId(evidence.mrsCreatedPerMonth)}/bln).`,
+      detail: `${withTarget("collaboration")} — review ${fmtId(evidence.reviewsPerMonth)}/bln (target ${ROLE_TARGETS.reviewPerMonth}), ${evidence.mrsReviewed} MR rekan direview (${fmtId(evidence.mrsReviewedPerMonth)}/bln, target ${ROLE_TARGETS.mrReviewedPerMonth}).`,
       steps: [
-        `Review 2–3 MR rekan per minggu — angka ${evidence.reviewActions} aksi review ini perkiraan dari gl_events.`,
+        `Review 2–3 MR rekan per minggu — kini ${fmtId(evidence.reviewsPerMonth)}/bln (target ${ROLE_TARGETS.reviewPerMonth}).`,
         `Buat MR sendiri untuk pekerjaan utama — jangan ikut MR rilis bersama (poin terbawa hanya ${fmtId(CARRIED_FACTOR)}×).`,
       ],
-      note: "Angka review berasal dari gl_events yang belum mencatat aktor, jadi bisa termasuk aktivitas orang lain — jangan dibaca sebagai angka pasti.",
+      note: "Hanya komentar review di MR rekan yang dihitung; komentar di MR sendiri dan balasan diskusi tidak masuk hitungan, dan approval tanpa komentar bukan review.",
     },
     consistency: {
       title: "Konsistensi: jaga ritme commit mingguan",
@@ -989,7 +1007,35 @@ function monthlyStability(commitsByMonth: Map<string, number>, fullMonths: strin
 }
 
 export function computeScorecard(input: ScoreInput): Scorecard {
-  const { start, end, commits, mrs, events, files, reaches } = input;
+  const { start, end, mrs, events } = input;
+
+  // Metodologi Rapor Talent: commit kembar (cherry-pick/rebase) dihitung sekali,
+  // dan commit tanpa baris yang dianalisis (hanya file yang dikecualikan atau
+  // perubahan massal) tidak dihitung sebagai commit. Kembar dideteksi dari isi
+  // patch (path + hash baris), bukan judul, karena cherry-pick sering berjudul beda.
+  const signatureBySha = new Map<string, string[]>();
+  for (const file of input.files) {
+    const added = file.added_hashes ?? "";
+    const deleted = file.deleted_hashes ?? "";
+    if (!added && !deleted) continue;
+    const list = signatureBySha.get(file.sha) ?? [];
+    list.push(`${file.path}:${added}:${deleted}`);
+    signatureBySha.set(file.sha, list);
+  }
+  const seenCommits = new Set<string>();
+  const commits = input.commits.filter((commit) => {
+    if (commit.adj_additions + commit.adj_deletions === 0) return false;
+    const signature = signatureBySha.get(commit.sha);
+    const key = signature
+      ? `${commit.project_id}|${[...signature].sort().join("|")}`
+      : `${commit.project_id}|${commit.title}|${commit.adj_additions}|${commit.adj_deletions}`;
+    if (seenCommits.has(key)) return false;
+    seenCommits.add(key);
+    return true;
+  });
+  const keptShas = new Set(commits.map((commit) => commit.sha));
+  const files = input.files.filter((file) => keptShas.has(file.sha));
+  const reaches = input.reaches.filter((row) => keptShas.has(row.sha));
 
   const days = Math.max(1, (end.getTime() - start.getTime()) / DAY_MS);
   const months = Math.max(1, days / MONTH_DAYS);
@@ -1005,10 +1051,22 @@ export function computeScorecard(input: ScoreInput): Scorecard {
   const authCreated = mrs.filter((m) => m.role === "author" && inRange(m.created_at, start, end));
 
   const commitDays = new Set(commits.map((c) => localDay(c.authored_at)));
-  const activeWorkdays = [...commitDays].filter(isWeekday).length;
+  // Rapor Talent menghitung semua hari yang ada commit, termasuk Sabtu/Minggu.
+  const activeWorkdays = commitDays.size;
   const workdays = workdaysBetween(start, end);
   const activeWorkdayRatio = workdays ? activeWorkdays / workdays : 0;
-  const totalWeeks = Math.max(1, Math.ceil(days / 7));
+  // Rapor Talent menghitung semua minggu kalender yang tersentuh periode,
+  // termasuk minggu pertama/terakhir yang hanya sebagian, jadi 49 minggu
+  // berisi commit dari 50 minggu kalender tampil sebagai 98%.
+  const firstWeek = weekStart(startDay);
+  const lastWeek = weekStart(endDay);
+  const totalWeeks = Math.max(
+    1,
+    Math.round(
+      (Date.parse(`${lastWeek}T00:00:00Z`) - Date.parse(`${firstWeek}T00:00:00Z`)) /
+        (7 * DAY_MS),
+    ) + 1,
+  );
   const weeksWithCommit = new Set([...commitDays].map(weekStart)).size;
   const weekRatio = Math.min(1, weeksWithCommit / totalWeeks);
 
@@ -1040,41 +1098,60 @@ export function computeScorecard(input: ScoreInput): Scorecard {
   const testAdded = files.filter((f) => isTestPath(f.path)).reduce((sum, f) => sum + f.added, 0);
   const testPct = totalAdded ? (testAdded / totalAdded) * 100 : 0;
 
-  const reviewComments = events.filter(
-    (e) => e.action.startsWith("commented") && e.noteable_type === "MergeRequest",
-  ).length;
-  const approvals = events.filter((e) => e.action === "approved").length;
-  const reviewActions = reviewComments + approvals;
+  // Kolaborasi Rapor Talent: hanya komentar review di MR rekan (bukan MR
+  // sendiri) dan MR rekan yang direview/di-merge, dihitung terhadap target role.
+  // Balasan diskusi (DiscussionNote) tidak dihitung lagi sebagai komentar baru.
+  const reviewNotes = events.filter(
+    (e) =>
+      e.action.startsWith("commented") &&
+      e.noteable_type === "MergeRequest" &&
+      e.target_iid != null &&
+      !e.mr_own &&
+      e.note_type !== "DiscussionNote",
+  );
+  const reviewActions = reviewNotes.length;
+  const reviewedMrs = new Set<string>();
+  for (const e of events) {
+    if (e.mr_own || !e.target_iid) continue;
+    const key = `${e.project_id}:${e.target_iid}`;
+    // Rapor Talent: approval tanpa komentar bukan review. Hanya komentar di MR
+    // rekan yang menandai MR itu sudah direview.
+    if (e.action.startsWith("commented") && e.noteable_type === "MergeRequest") {
+      reviewedMrs.add(key);
+    }
+  }
 
   const flow = computeReleaseFlow({ commits, mrs, events, reaches, start, end });
   const releasePointsPerMonth = flow.totalPoints / months;
   const releaseScore = scoreReleaseFlow(releasePointsPerMonth, flow.reachRate);
 
   // ---- Komponen ----
+  // Metodologi Rapor Talent: capaian terhadap target role per bulan.
   const productivityAvailable = totalCommits > 0;
   const productivity = productivityAvailable
-    ? 30 * clamp01(totalCommits / months / 180) +
-      25 * clamp01(Math.log10(1 + linesChanged / months) / Math.log10(1 + 120_000)) +
-      25 * clamp01(authMerged.length / months / 50) +
-      20 * clamp01(activeWorkdayRatio / 0.85)
+    ? 50 * clamp01(totalCommits / months / ROLE_TARGETS.commitPerMonth) +
+      50 * clamp01(authMerged.length / months / ROLE_TARGETS.mrMergedPerMonth)
     : null;
 
   const fixOnFixPer100 = totalCommits ? (rework.fixOnFixCommits / totalCommits) * 100 : 0;
   const repeatedFilePer100 = totalCommits
-    ? (rework.repeatedFixFiles.length / totalCommits) * 100
+    ? (rework.repeatedFixCommits / totalCommits) * 100
     : 0;
   const backAndForthPer1000 = linesChanged ? rework.backAndForthLines / (linesChanged / 1000) : 0;
   const revertPer100 = totalCommits ? (revertCount / totalCommits) * 100 : 0;
+  const selfBugFixPct = totalCommits ? (rework.selfBugFixCommits / totalCommits) * 100 : 0;
 
   const penalties = {
     selfRework: Math.min(selfReworkPct * 1.2, 30),
-    fixOnFix: Math.min(fixOnFixPer100 * 0.35, 20),
-    repeatedFix: Math.min(repeatedFilePer100 * 0.9, 15),
-    backAndForth: Math.min(backAndForthPer1000 * 1.2, 15),
+    selfBugFix: Math.min(selfBugFixPct * 1.0, 20),
+    fixOnFix: Math.min(fixOnFixPer100 * 0.5, 20),
+    repeatedFix: Math.min(repeatedFilePer100 * 0.7, 15),
+    backAndForth: Math.min(backAndForthPer1000 * 0.6, 15),
     revert: Math.min(revertPer100 * 5, 10),
   };
   const qualityPenalty =
     penalties.selfRework +
+    penalties.selfBugFix +
     penalties.fixOnFix +
     penalties.repeatedFix +
     penalties.backAndForth +
@@ -1099,7 +1176,8 @@ export function computeScorecard(input: ScoreInput): Scorecard {
 
   const collaborationAvailable = mrs.length > 0 || events.length > 0;
   const collaboration = collaborationAvailable
-    ? 60 * clamp01(reviewActions / months / 60) + 40 * clamp01(authCreated.length / months / 80)
+    ? 50 * clamp01(reviewActions / months / ROLE_TARGETS.reviewPerMonth) +
+      50 * clamp01(reviewedMrs.size / months / ROLE_TARGETS.mrReviewedPerMonth)
     : null;
 
   const consistencyAvailable = totalCommits > 0;
@@ -1194,6 +1272,8 @@ export function computeScorecard(input: ScoreInput): Scorecard {
     scannedLines: skillDetail.scannedLines,
     reviewActions,
     reviewsPerMonth: round1(reviewActions / months),
+    mrsReviewed: reviewedMrs.size,
+    mrsReviewedPerMonth: round1(reviewedMrs.size / months),
     mrsCreated: authCreated.length,
     mrsCreatedPerMonth: round1(authCreated.length / months),
     monthlyStability: round1(stability * 100),
@@ -1213,6 +1293,16 @@ export function computeScorecard(input: ScoreInput): Scorecard {
       ratioLabel: `${round1(selfReworkPct)}% baris ditambah`,
       penalty: round1(penalties.selfRework),
       maxPenalty: 30,
+    },
+    {
+      key: "selfBugFix",
+      label: "Bug-fix atas kode sendiri",
+      count: rework.selfBugFixCommits,
+      unit: "commit",
+      ratio: round1(selfBugFixPct),
+      ratioLabel: `${round1(selfBugFixPct)}% dari commit`,
+      penalty: round1(penalties.selfBugFix),
+      maxPenalty: 20,
     },
     {
       key: "fixOnFix",
