@@ -20,6 +20,7 @@ export function IncomingReviewsCard() {
   const [scope, setScope] = useState<ReviewScope>('authored');
   const [status, setStatus] = useState<ReviewStatus>('opened');
   const [search, setSearch] = useState('');
+  const [includeWorked, setIncludeWorked] = useState(true);
 
   const [selectedMr, setSelectedMr] = useState<IncomingMRItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -41,7 +42,7 @@ export function IncomingReviewsCard() {
     setError(null);
     try {
       const res = await fetch(
-        `/api/gitlab/incoming-reviews?scope=${scope}&state=${status}`,
+        `/api/gitlab/incoming-reviews?scope=${scope}&state=${status}&include_worked=${includeWorked ? 1 : 0}`,
       );
       const data = await res.json();
       if (!res.ok || !data.ok)
@@ -60,14 +61,14 @@ export function IncomingReviewsCard() {
     } finally {
       setLoading(false);
     }
-  }, [scope, status]);
+  }, [scope, status, includeWorked]);
 
   useEffect(() => {
     let active = true;
     const run = async () => {
       try {
         const res = await fetch(
-          `/api/gitlab/incoming-reviews?scope=${scope}&state=${status}`,
+          `/api/gitlab/incoming-reviews?scope=${scope}&state=${status}&include_worked=${includeWorked ? 1 : 0}`,
         );
         const data = await res.json();
         if (!active) return;
@@ -93,7 +94,7 @@ export function IncomingReviewsCard() {
     return () => {
       active = false;
     };
-  }, [scope, status]);
+  }, [scope, status, includeWorked]);
 
   const handleOpenModal = (mr: IncomingMRItem, tab: DetailTab) => {
     setSelectedMr(mr);
@@ -118,6 +119,8 @@ export function IncomingReviewsCard() {
           onStatusChange={setStatus}
           search={search}
           onSearchChange={setSearch}
+          includeWorked={includeWorked}
+          onIncludeWorkedChange={setIncludeWorked}
           onRefresh={fetchMrs}
         />
       </section>

@@ -44,5 +44,17 @@ export interface PreReviewOutput {
   securityIssues: SecurityIssue[];
   qualityIssues: QualityIssue[];
   suggestedTestCases: string[];
-  source: 'gemini' | 'fallback';
+  /** 'ai' = hasil model, 'static-fallback' = aturan statis karena AI gagal. */
+  source: 'ai' | 'static-fallback';
+  model?: string | null;
+  provider?: string | null;
+  filesIncluded?: string[];
+  filesTotal?: number;
+  diffTruncated?: boolean;
+  /** Alasan turun ke aturan statis, bila ada. */
+  fallbackReason?: string | null;
+  /** true bila model berhenti karena batas token. */
+  modelTruncated?: boolean;
+  /** true bila keluaran tetap bukan Bahasa Indonesia setelah satu retry. */
+  outputLanguageMismatch?: boolean;
 }

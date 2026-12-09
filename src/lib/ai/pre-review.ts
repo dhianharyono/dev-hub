@@ -1,16 +1,43 @@
 import 'server-only';
-import { runAiCompletion, extractJsonFromAiResponse } from './client';
+import { runAiCompletionEx, extractJsonFromAiResponse } from './client';
 import { getSettings } from '../settings';
 import { fallbackPreReview } from './pre-review-fallback';
 import type { PreReviewInput, PreReviewOutput } from './pre-review-types';
+import { buildDiffBudget } from './diff-budget';
+import { buildPreReviewPrompt } from './pre-review-prompt';
+import { normalizeReview } from './normalize-review';
+import { LANGUAGE_INSTRUCTION, payloadLanguageMismatch } from './language-check';
+
+/** Ambil objek JSON pertama sampai terakhir walau ada prosa/backtick, dan rapikan koma menggantung. */
+function parseAiJson(raw: string): unknown {
+  const cleaned = extractJsonFromAiResponse(raw);
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('Jawaban model tidak memuat objek JSON.');
+  const slice = cleaned.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(slice);
+}
 
 export async function preReviewCodeSecurity(
   input: PreReviewInput,
 ): Promise<PreReviewOutput> {
   const s = getSettings();
+  const budget = buildDiffBudget(input.codeOrDiff);
+  const coverage = {
+    filesIncluded: budget.filesIncluded,
+    filesTotal: budget.filesTotal,
+    diffTruncated: budget.diffTruncated,
+  };
   const hasAi = Boolean(s.aiApiKey || s.geminiApiKey || s.aiProvider === 'custom');
   if (!hasAi) {
-    return fallbackPreReview(input);
+    return {
+      ...fallbackPreReview(input),
+      ...coverage,
+      source: 'static-fallback',
+      model: null,
+      provider: null,
+      fallbackReason: 'API key AI belum diatur di Pengaturan.',
+    };
   }
 
   const system = `Kamu adalah Senior AppSec Engineer dan Principal Code Reviewer di institusi teknologi enterprise, yang menerapkan standar baku checklist senior review dari skill code-review.
@@ -58,15 +85,10 @@ Aturan Evaluasi:
   * "CRITICAL_SECURITY_ISSUE" jika ditemukan secret bocor atau blocking security (skor < 60).
 - Ekstraksi Baris Diff Wajib: Identifikasi persis nama file (misal: "src/lib/telegram/client.ts") dan nomor baris baru (line number dari tanda "+" pada hunk diff) agar komentar dapat diposting tepat sebagai inline thread pada diff Merge Request di GitLab.
 - Format Uraian Temuan: Jelaskan akar masalah secara mendalam (dampak runtime, skenario kegagalan), berikan solusi cuplikan kode yang konkret di suggestionSnippet, dan bila relevan sertakan penjelasan verifikasi.
-- Bahasa Indonesia profesional, edukatif, tegas, konstruktif, tanpa tanda hubung em dash.`;
+- Bahasa Indonesia profesional, edukatif, tegas, konstruktif, tanpa tanda hubung em dash.
+${LANGUAGE_INSTRUCTION}`;
 
-  const prompt = `Bahasa Pemrograman: ${input.language || 'TypeScript/JavaScript'}
-Konteks Tambahan: ${input.context || 'Perubahan kode branch sebelum MR'}
-
-Kode atau Git Diff untuk di-review:
-"""
-${input.codeOrDiff.slice(0, 8000)}
-"""`;
+  const prompt = buildPreReviewPrompt(input, budget);
 
   const jsonSchema = {
     type: 'object',
@@ -166,7 +188,7 @@ ${input.codeOrDiff.slice(0, 8000)}
   };
 
   try {
-    const raw = await runAiCompletion({
+    let completion = await runAiCompletionEx({
       feature: 'productivity',
       systemInstruction: system,
       prompt,
@@ -175,20 +197,63 @@ ${input.codeOrDiff.slice(0, 8000)}
       jsonSchema,
     });
 
-    const parsed = JSON.parse(extractJsonFromAiResponse(raw));
-    return {
-      verdict: parsed.verdict || 'NEEDS_MINOR_FIX',
-      score: typeof parsed.score === 'number' ? parsed.score : 80,
-      summary: parsed.summary,
-      checklist: Array.isArray(parsed.checklist) ? parsed.checklist : [],
-      findings: Array.isArray(parsed.findings) ? parsed.findings : [],
-      securityIssues: Array.isArray(parsed.securityIssues) ? parsed.securityIssues : [],
-      qualityIssues: Array.isArray(parsed.qualityIssues) ? parsed.qualityIssues : [],
-      suggestedTestCases: Array.isArray(parsed.suggestedTestCases) ? parsed.suggestedTestCases : [],
-      source: 'gemini',
-    };
+    let parsed: unknown;
+    try {
+      parsed = parseAiJson(completion.text);
+    } catch {
+      // Retry sekali: minta model mengembalikan JSON valid saja.
+      completion = await runAiCompletionEx({
+        feature: 'productivity',
+        systemInstruction: system,
+        prompt: `${prompt}\n\nJawaban sebelumnya tidak bisa dibaca. Kembalikan hanya JSON valid.`,
+        temperature: 0.1,
+        responseFormat: 'json',
+        jsonSchema,
+      });
+      parsed = parseAiJson(completion.text);
+    }
+
+    // Retry sekali bila keluaran didominasi bahasa Inggris.
+    let outputLanguageMismatch = payloadLanguageMismatch(parsed);
+    if (outputLanguageMismatch) {
+      try {
+        completion = await runAiCompletionEx({
+          feature: 'productivity',
+          systemInstruction: `${system}\n\nUlangi seluruh jawaban dalam Bahasa Indonesia yang baik dan benar.`,
+          prompt: `${prompt}\n\nJawaban sebelumnya memakai bahasa Inggris. ${LANGUAGE_INSTRUCTION} Tulis ulang ringkasan, judul, dan deskripsi temuan dalam Bahasa Indonesia.`,
+          temperature: 0.1,
+          responseFormat: 'json',
+          jsonSchema,
+        });
+        parsed = parseAiJson(completion.text);
+        outputLanguageMismatch = payloadLanguageMismatch(parsed);
+      } catch {
+        // Pertahankan hasil pertama; tetap tandai bahasa tidak konsisten.
+      }
+    }
+
+    return normalizeReview(parsed, {
+      diffText: input.codeOrDiff,
+      filesIncluded: budget.filesIncluded,
+      filesTotal: budget.filesTotal,
+      diffTruncated: budget.diffTruncated,
+      source: 'ai',
+      model: completion.model,
+      provider: completion.provider,
+      modelTruncated:
+        completion.finishReason === 'length' || completion.finishReason === 'max_tokens',
+      outputLanguageMismatch,
+    });
   } catch (err) {
-    console.warn('[AI Pre-Review] AI audit failed, falling back to static rules:', err);
-    return fallbackPreReview(input);
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn('[AI Pre-Review] AI audit failed, falling back to static rules:', reason);
+    return {
+      ...fallbackPreReview(input),
+      ...coverage,
+      source: 'static-fallback',
+      model: null,
+      provider: null,
+      fallbackReason: reason,
+    };
   }
 }

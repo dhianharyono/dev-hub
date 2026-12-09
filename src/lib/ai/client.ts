@@ -20,9 +20,18 @@ export interface AiCompletionOptions {
  * - Anthropic Claude (Claude 3.5 Sonnet, Claude 3.5 Haiku)
  * - Custom / OpenAI-Compatible endpoints (DeepSeek, Groq, Ollama, OpenRouter, Local LLM)
  */
-export async function runAiCompletion(
+export interface AiCompletionResult {
+  text: string;
+  /** Model yang benar-benar menjawab (termasuk model cadangan provider). */
+  model: string;
+  provider: string;
+  /** 'length' (OpenAI) atau 'max_tokens' (Anthropic) bila jawaban terpotong. */
+  finishReason: string | null;
+}
+
+export async function runAiCompletionEx(
   options: AiCompletionOptions,
-): Promise<string> {
+): Promise<AiCompletionResult> {
   const s = getSettings();
   const provider = s.aiProvider || 'gemini';
   const apiKey = (s.aiApiKey || s.geminiApiKey || '').trim();
@@ -73,7 +82,14 @@ export async function runAiCompletion(
           contents: options.prompt,
           config,
         });
-        if (res.text) return res.text;
+        if (res.text) {
+          const finishReason =
+            (res.candidates?.[0] as { finishReason?: string } | undefined)?.finishReason ?? null;
+          if (m !== model) {
+            console.info(`[AI] ${model} tidak menjawab, dipakai ${m} untuk feature ${options.feature ?? 'default'}.`);
+          }
+          return { text: res.text, model: m, provider, finishReason };
+        }
       } catch (err) {
         lastError = err;
       }
@@ -108,7 +124,7 @@ export async function runAiCompletion(
       model,
       messages,
       temperature: options.temperature ?? 0.3,
-      max_tokens: 4096,
+      max_tokens: 8192,
     };
 
     if (options.systemInstruction) {
@@ -144,7 +160,12 @@ export async function runAiCompletion(
       }
 
       const text = data.choices?.[0]?.message?.content || '';
-      return text;
+      return {
+        text,
+        model: typeof data.model === 'string' && data.model ? data.model : model,
+        provider,
+        finishReason: data.choices?.[0]?.finish_reason ?? null,
+      };
     } catch (err) {
       const causeMsg = (err as { cause?: Error })?.cause?.message;
       const msg = (err as Error).name === 'TimeoutError'
@@ -163,7 +184,7 @@ export async function runAiCompletion(
 
     const payload: Record<string, unknown> = {
       model,
-      max_tokens: 4096,
+      max_tokens: 8192,
       messages: [{ role: 'user', content: options.prompt }],
       temperature: options.temperature ?? 0.3,
     };
@@ -172,13 +193,19 @@ export async function runAiCompletion(
       payload.system = options.systemInstruction;
     }
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    };
+    // Gateway OpenAI/Anthropic-compatible sering hanya menerima bearer token.
+    if (!/api\.anthropic\.com/.test(baseUrl)) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
     const res = await fetch(`${baseUrl}/messages`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      headers,
       body: JSON.stringify(payload),
     });
 
@@ -195,10 +222,23 @@ export async function runAiCompletion(
     const textBlock = contentBlocks.find(
       (b: { type?: string; text?: string }) => b.type === 'text',
     );
-    return textBlock?.text || contentBlocks[0]?.text || '';
+    return {
+      text: textBlock?.text || contentBlocks[0]?.text || '',
+      model: typeof data.model === 'string' && data.model ? data.model : model,
+      provider,
+      finishReason: data.stop_reason ?? null,
+    };
   }
 
   throw new Error(`Provider AI '${provider}' tidak didukung.`);
+}
+
+/** Pembungkus tipis untuk pemanggil lama yang hanya butuh teks. */
+export async function runAiCompletion(
+  options: AiCompletionOptions,
+): Promise<string> {
+  const result = await runAiCompletionEx(options);
+  return result.text;
 }
 
 export function extractJsonFromAiResponse(raw: string): string {

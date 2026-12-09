@@ -276,6 +276,12 @@ export function AiReviewGenerator({
             score={reviewResult.score}
             verdict={reviewResult.verdict}
             findingsCount={reviewResult.findings?.length}
+            model={reviewResult.model}
+            filesIncluded={reviewResult.filesIncluded?.length}
+            filesTotal={reviewResult.filesTotal}
+            diffTruncated={reviewResult.diffTruncated}
+            staticFallback={reviewResult.source === 'static-fallback'}
+            languageMismatch={reviewResult.outputLanguageMismatch}
           />
           <AiReviewEditor
             commentText={commentText}

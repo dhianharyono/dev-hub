@@ -6,11 +6,13 @@ import type { IncomingMRItem, DetailTab } from './types';
 interface MrCardProps {
   mr: IncomingMRItem;
   isSelected: boolean;
+  /** Tampilkan badge asal MR (ditugaskan / repo kontribusi) hanya di tab Perlu Review Saya. */
+  showOrigin?: boolean;
   onSelect: () => void;
   onOpenModal: (tab: DetailTab) => void;
 }
 
-export function MrCard({ mr, isSelected, onSelect, onOpenModal }: MrCardProps) {
+export function MrCard({ mr, isSelected, showOrigin, onSelect, onOpenModal }: MrCardProps) {
   return (
     <div
       className={`border rounded-xl p-4 sm:px-[18px] flex flex-col gap-2.5 transition-all duration-200 shadow-xs ${
@@ -31,6 +33,25 @@ export function MrCard({ mr, isSelected, onSelect, onOpenModal }: MrCardProps) {
         </div>
 
         <div className='flex items-center gap-1.5'>
+          {showOrigin && (
+            <span
+              className={`badge xs text-[10.5px] px-1.5 py-0.5 ${
+                mr.origin === 'worked' ? 'badge-cyan' : 'badge-violet'
+              }`}
+              title={
+                mr.origin === 'worked'
+                  ? 'MR aktif di repo yang pernah Anda kerjakan'
+                  : 'Anda reviewer atau assignee MR ini'
+              }
+            >
+              {mr.origin === 'worked' ? 'Repo Anda' : 'Ditugaskan'}
+            </span>
+          )}
+          {mr.draft && mr.state === 'opened' && (
+            <span className='badge badge-amber xs text-[10.5px] px-1.5 py-0.5'>
+              Draft
+            </span>
+          )}
           {mr.userNotesCount > 0 && (
             <span
               className='badge badge-violet xs text-[11px] px-1.5 py-0.5 gap-1'
@@ -87,6 +108,21 @@ export function MrCard({ mr, isSelected, onSelect, onOpenModal }: MrCardProps) {
           <span className='text-primary'>{mr.targetBranch}</span>
         </div>
       </div>
+
+      {mr.lastCommitAt && (
+        <div
+          className='text-[11px] text-slate-text-3 truncate'
+          title={mr.lastCommitTitle || undefined}
+        >
+          commit terakhir{' '}
+          {new Date(mr.lastCommitAt).toLocaleDateString('id-ID', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })}
+          {mr.lastCommitTitle ? ` · ${mr.lastCommitTitle}` : ''}
+        </div>
+      )}
 
       {/* Action Buttons Footer */}
       <div className='flex items-center gap-2 mt-0.5 pt-3 border-t border-border'>

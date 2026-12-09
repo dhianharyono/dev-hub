@@ -40,9 +40,25 @@ interface AiReviewScoreBannerProps {
   score: number;
   verdict: 'READY_TO_MERGE' | 'NEEDS_MINOR_FIX' | 'CRITICAL_SECURITY_ISSUE';
   findingsCount?: number;
+  model?: string | null;
+  filesIncluded?: number;
+  filesTotal?: number;
+  diffTruncated?: boolean;
+  staticFallback?: boolean;
+  languageMismatch?: boolean;
 }
 
-export function AiReviewScoreBanner({ score, verdict, findingsCount }: AiReviewScoreBannerProps) {
+export function AiReviewScoreBanner({
+  score,
+  verdict,
+  findingsCount,
+  model,
+  filesIncluded,
+  filesTotal,
+  diffTruncated,
+  staticFallback,
+  languageMismatch,
+}: AiReviewScoreBannerProps) {
   return (
     <div className='p-3 sm:px-4 rounded-lg bg-surface-subtle border border-border flex items-center justify-between flex-wrap gap-3'>
       <div className='flex items-center gap-3'>
@@ -54,7 +70,32 @@ export function AiReviewScoreBanner({ score, verdict, findingsCount }: AiReviewS
           <strong className='text-[15px] text-slate-text font-bold'>{score} / 100</strong>
         </div>
       </div>
-      <div className='flex items-center gap-2'>
+      <div className='flex items-center gap-2 flex-wrap justify-end'>
+        {model && (
+          <span className='badge badge-neutral xs text-[11px]' title='Model yang menjawab'>
+            {model}
+          </span>
+        )}
+        {filesTotal !== undefined && (
+          <span className='badge badge-neutral xs text-[11px]'>
+            {filesIncluded ?? 0}/{filesTotal} file dianalisis
+          </span>
+        )}
+        {staticFallback && (
+          <span className='badge badge-amber xs text-[11px]'>
+            Hasil aturan statis (AI gagal)
+          </span>
+        )}
+        {diffTruncated && (
+          <span className='badge badge-amber xs text-[11px]'>
+            Diff dipotong
+          </span>
+        )}
+        {languageMismatch && (
+          <span className='badge badge-amber xs text-[11px]' title='Model menjawab bukan dalam Bahasa Indonesia setelah satu percobaan ulang'>
+            Bahasa model tidak konsisten
+          </span>
+        )}
         {findingsCount !== undefined && (
           <span className='badge badge-neutral xs text-[11px]'>
             {findingsCount} Catatan Review

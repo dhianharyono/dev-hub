@@ -181,6 +181,6 @@ export function fallbackPreReview(input: PreReviewInput): PreReviewOutput {
       'Uji penanganan timeout jaringan atau kegagalan respon server eksternal',
       'Verifikasi bahwa token dan variabel sensitif tidak muncul pada log publik',
     ],
-    source: 'fallback',
+    source: 'static-fallback',
   };
 }

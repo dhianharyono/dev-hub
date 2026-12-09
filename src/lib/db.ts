@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "devhub.db");
+const DB_PATH = process.env.DEVHUB_DB_PATH || path.join(DATA_DIR, "devhub.db");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (

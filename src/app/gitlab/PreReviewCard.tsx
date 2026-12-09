@@ -79,8 +79,10 @@ export function PreReviewCard() {
                 </span>
               )}
               {result && (
-                <span className='badge badge-green xs'>
-                  {result.source === 'gemini' ? 'Gemini AI' : 'Fallback Engine'}
+                <span className={`badge xs ${result.source === 'ai' ? 'badge-green' : 'badge-amber'}`}>
+                  {result.source === 'ai'
+                    ? result.model || 'AI'
+                    : 'Aturan statis (AI gagal)'}
                 </span>
               )}
               {(result || auditStats) && (

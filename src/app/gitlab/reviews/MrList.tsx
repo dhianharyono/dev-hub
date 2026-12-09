@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Search, RefreshCw, GitPullRequest } from 'lucide-react';
 import { Select } from '@/components/Select';
 import { MrCard } from './MrCard';
@@ -11,6 +11,31 @@ import type {
   ReviewStatus,
   DetailTab,
 } from './types';
+
+/**
+ * Prefiks awal yang dipakai bersama oleh minimal dua project (mis. "padiumkm-").
+ * Dipakai hanya untuk meringkas label dropdown; nama project lain yang tidak
+ * memakai prefiks itu tidak dipotong.
+ */
+function sharedProjectPrefix(names: string[]): string {
+  const counts = new Map<string, number>();
+  for (const name of names) {
+    const dash = name.indexOf('-');
+    if (dash > 0) {
+      const prefix = name.slice(0, dash + 1);
+      counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    }
+  }
+  let prefix = '';
+  let best = 1;
+  for (const [candidate, count] of counts) {
+    if (count > best) {
+      best = count;
+      prefix = candidate;
+    }
+  }
+  return prefix;
+}
 
 interface MrListProps {
   mrs: IncomingMRItem[];
@@ -25,6 +50,8 @@ interface MrListProps {
   onStatusChange: (status: ReviewStatus) => void;
   search: string;
   onSearchChange: (search: string) => void;
+  includeWorked: boolean;
+  onIncludeWorkedChange: (include: boolean) => void;
   onRefresh: () => void;
 }
 
@@ -41,56 +68,95 @@ export function MrList({
   onStatusChange,
   search,
   onSearchChange,
+  includeWorked,
+  onIncludeWorkedChange,
   onRefresh,
 }: MrListProps) {
   const { notify } = useNotification();
+  const [projectFilter, setProjectFilter] = useState('all');
 
   useEffect(() => {
     if (error) {
       notify.error(error, 'Merge Request');
     }
   }, [error, notify]);
+
+  const projects = useMemo(() => {
+    const map = new Map<number, { id: number; name: string; count: number }>();
+    for (const mr of mrs) {
+      const entry = map.get(mr.projectId);
+      if (entry) {
+        entry.count += 1;
+      } else {
+        map.set(mr.projectId, { id: mr.projectId, name: mr.projectName, count: 1 });
+      }
+    }
+    const sorted = [...map.values()].sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name),
+    );
+    const prefix = sharedProjectPrefix(sorted.map((project) => project.name));
+    return sorted.map((project) => ({
+      ...project,
+      label:
+        prefix && project.name.startsWith(prefix)
+          ? project.name.slice(prefix.length)
+          : project.name,
+    }));
+  }, [mrs]);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return mrs;
-    return mrs.filter(
-      (m) =>
+    return mrs.filter((m) => {
+      if (projectFilter !== 'all' && String(m.projectId) !== projectFilter) return false;
+      if (status !== 'all' && m.state !== status) return false;
+      if (!q) return true;
+      return (
         m.title.toLowerCase().includes(q) ||
         m.reference.toLowerCase().includes(q) ||
         m.projectName.toLowerCase().includes(q) ||
         m.author.name.toLowerCase().includes(q) ||
-        m.author.username.toLowerCase().includes(q),
-    );
-  }, [mrs, search]);
+        m.author.username.toLowerCase().includes(q)
+      );
+    });
+  }, [mrs, search, projectFilter, status]);
 
   return (
     <div className='flex flex-col gap-4'>
       {/* Top Controls Bar */}
-      <div className='flex items-center justify-between flex-wrap gap-3'>
-        {/* Scope Switcher */}
-        <div className='flex items-center gap-3'>
+      <div className='flex items-start justify-between flex-wrap gap-3'>
+        {/* Scope Switcher, Status, Project & Include Worked */}
+        <div className='flex items-center gap-3 flex-wrap flex-1 min-w-[280px]'>
           <div className='segmented' role='group' aria-label='Cakupan MR'>
             <button
               type='button'
               aria-pressed={scope === 'authored'}
-              onClick={() => onScopeChange('authored')}
-              className='text-xs px-3.5 py-1.5'
+              onClick={() => {
+                setProjectFilter('all');
+                onScopeChange('authored');
+              }}
+              className='text-xs px-2.5 py-1.5'
             >
               MR Saya
             </button>
             <button
               type='button'
               aria-pressed={scope === 'assigned'}
-              onClick={() => onScopeChange('assigned')}
-              className='text-xs px-3.5 py-1.5'
+              onClick={() => {
+                setProjectFilter('all');
+                onScopeChange('assigned');
+              }}
+              className='text-xs px-2.5 py-1.5'
             >
               Perlu Review Saya
             </button>
             <button
               type='button'
               aria-pressed={scope === 'all_team'}
-              onClick={() => onScopeChange('all_team')}
-              className='text-xs px-3.5 py-1.5'
+              onClick={() => {
+                setProjectFilter('all');
+                onScopeChange('all_team');
+              }}
+              className='text-xs px-2.5 py-1.5'
             >
               Semua MR Tim
             </button>
@@ -107,10 +173,38 @@ export function MrList({
             <option value='closed'>Closed</option>
             <option value='all'>Semua</option>
           </Select>
+          <Select
+            size='sm'
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className='w-[240px] h-8 text-[12.5px]'
+            aria-label='Filter project merge request'
+          >
+            <option value='all'>Semua project ({mrs.length})</option>
+            {projects.map((project) => (
+              <option key={project.id} value={String(project.id)}>
+                {project.label} ({project.count})
+              </option>
+            ))}
+          </Select>
+          {scope === 'assigned' && status === 'opened' && (
+            <div className='flex items-center'>
+              <span className='border-l border-border h-5 mx-1' aria-hidden='true' />
+              <label className='flex items-center gap-1.5 text-[11px] text-slate-text-2 cursor-pointer select-none'>
+                <input
+                  type='checkbox'
+                  className='checkbox checkbox-xs'
+                  checked={includeWorked}
+                  onChange={(e) => onIncludeWorkedChange(e.target.checked)}
+                />
+                <span>Sertakan MR aktif di repo yang saya kerjakan</span>
+              </label>
+            </div>
+          )}
         </div>
 
         {/* Status Chips & Refresh Button */}
-        <div className='flex items-center gap-2 flex-wrap'>
+        <div className='flex items-center gap-2 flex-wrap shrink-0'>
           <button
             type='button'
             className='btn btn-ghost xs text-[11.5px] px-2.5 py-1 gap-1.5'
@@ -141,7 +235,9 @@ export function MrList({
         </div>
 
         <div className='xs dim font-semibold'>
-          {filtered.length} Merge Request ditemukan
+          {projectFilter === 'all'
+            ? `${filtered.length} Merge Request ditemukan`
+            : `${filtered.length} dari ${mrs.length} Merge Request`}
         </div>
       </div>
 
@@ -164,7 +260,9 @@ export function MrList({
           </strong>
           <p className='text-xs text-slate-text-3 mt-1.5 mb-0 leading-normal'>
             {scope === 'assigned'
-              ? 'Saat ini belum ada MR yang menugaskan Anda sebagai reviewer.'
+              ? includeWorked
+                ? 'Tidak ada MR yang menugaskan Anda dan tidak ada MR aktif di repo kontribusi Anda.'
+                : 'Saat ini belum ada MR yang menugaskan Anda sebagai reviewer.'
               : 'Tidak ada MR yang cocok dengan filter pencarian saat ini.'}
           </p>
         </div>
@@ -175,6 +273,7 @@ export function MrList({
             <MrCard
               key={mr.id}
               mr={mr}
+              showOrigin={scope === 'assigned'}
               isSelected={selectedMr?.id === mr.id}
               onSelect={() => onSelectMr(mr)}
               onOpenModal={(tab) => onOpenModal(mr, tab)}
