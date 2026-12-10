@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { FolderGit2, Settings, RefreshCw } from 'lucide-react';
 import { useIntegrations } from '@/components/hooks';
+import { triggerTelemetryRefresh } from '@/components/SidebarTelemetry';
 import { EmptyState } from '@/components/EmptyState';
 import AssignedTasksBoard from './AssignedTasksBoard';
 import { SmartTaskDraftsSection } from './smart-task/SmartTaskDraftsSection';
@@ -171,11 +172,13 @@ export default function SmartTask() {
             assignedError={taskState.assignedError}
             assignedActiveOnly={taskState.assignedActiveOnly}
             setAssignedActiveOnly={taskState.setAssignedActiveOnly}
-            onRefresh={(activeOnly) =>
+            onRefresh={(activeOnly) => {
               taskState.fetchAssignedTasks(
                 activeOnly ?? taskState.assignedActiveOnly,
-              )
-            }
+              );
+              // Pill coverage jam hari ini ikut dimuat ulang saat task disegarkan.
+              triggerTelemetryRefresh();
+            }}
             baseUrl={taskState.meta?.baseUrl}
             onNavigateToStudio={() => setMainTab('input_draft')}
           />

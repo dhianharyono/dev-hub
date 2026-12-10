@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TELEMETRY_REFRESH_EVENT } from '@/components/SidebarTelemetry';
 import {
   DAILY_TARGET_HOURS,
@@ -16,18 +16,20 @@ function todayKey(now = new Date()): string {
 
 export function SmartTaskTodayCoveragePill() {
   const [hours, setHours] = useState<number | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     let ignore = false;
     const run = async () => {
+      const requestId = ++requestIdRef.current;
       try {
-        const response = await fetch('/api/workload');
+        const response = await fetch('/api/workload', { cache: 'no-store' });
         const payload = await response.json();
         if (!response.ok) {
           throw new Error(payload.error ?? 'Gagal memuat data workload');
         }
         const data = payload as WorkloadData;
-        if (ignore) return;
+        if (ignore || requestId !== requestIdRef.current) return;
         const today = data.days.find((day) => day.date === todayKey());
         setHours(today?.hoursSpent ?? 0);
       } catch {
