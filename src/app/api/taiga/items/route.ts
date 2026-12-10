@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createItem, updateTask, updateUserStory } from "@/lib/taiga";
 import { db } from "@/lib/db";
+import { invalidateWorkloadTaigaCache } from "@/lib/workload/taiga-tasks";
 import { errorResponse } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
@@ -80,6 +81,8 @@ export async function POST(req: Request) {
         results.push({ ok: false, subject: it.subject, error: (e as Error).message });
       }
     }
+    // Task baru bisa menambah jam hari ini, jadi cache workload dibuang.
+    invalidateWorkloadTaigaCache();
     return NextResponse.json({ results });
   } catch (e) {
     return errorResponse(e);
@@ -97,6 +100,7 @@ export async function PATCH(req: Request) {
 
     const body = UpdateBody.parse(json);
     const r = await updateTask(body.taskId, body);
+    invalidateWorkloadTaigaCache();
     if (body.subject) {
       try {
         db().prepare("UPDATE task_log SET subject = ? WHERE taiga_id = ?").run(body.subject, body.taskId);

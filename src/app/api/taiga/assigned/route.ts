@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { taiga, updateTask, deleteTask, type TaigaStatus } from '@/lib/taiga';
 import { getSettings } from '@/lib/settings';
+import { invalidateWorkloadTaigaCache } from '@/lib/workload/taiga-tasks';
 import { errorResponse } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
@@ -432,6 +433,8 @@ export async function PATCH(req: Request) {
       projectId: b.projectId,
       userStoryId: b.userStoryId,
     });
+    // Jam pada pill coverage hari ini harus ikut terbarui, bukan memakai cache.
+    invalidateWorkloadTaigaCache();
     return NextResponse.json({ ok: true, task: updated });
   } catch (e) {
     return errorResponse(e);
@@ -447,6 +450,7 @@ export async function DELETE(req: Request) {
     const b = DeleteBody.parse(await req.json());
     await deleteTask(b.taskId);
     taskCavCache.delete(b.taskId);
+    invalidateWorkloadTaigaCache();
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse(e);

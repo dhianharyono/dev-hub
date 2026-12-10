@@ -4,14 +4,30 @@ import { taiga } from '../taiga';
 import { isDirectFetchBlocked, executeBatchCavViaChrome } from '../taiga/bridge';
 import type { CustomAttrDef, RawTaigaTask, WorkloadTask } from './types';
 
-const attrDefsCache = new Map<number, CustomAttrDef[]>();
-const taskCavCache = new Map<number, { vals: Record<string, unknown>; modifiedDate: string }>();
+interface WorkloadCacheStore {
+  attrDefs: Map<number, CustomAttrDef[]>;
+  taskCav: Map<number, { vals: Record<string, unknown>; modifiedDate: string }>;
+  rawTasks: { userId: number; data: RawTaigaTask[]; timestamp: number } | null;
+}
 
-let rawTasksCache: { userId: number; data: RawTaigaTask[]; timestamp: number } | null = null;
+// Cache disimpan di globalThis supaya route lain (mis. ubah task) bisa
+// membuangnya. Tiap route Next punya bundel sendiri, jadi variabel modul
+// tidak cukup.
+const globalForWorkloadCache = globalThis as unknown as {
+  __workloadCacheStore?: WorkloadCacheStore;
+};
+const cacheStore: WorkloadCacheStore = (globalForWorkloadCache.__workloadCacheStore ??= {
+  attrDefs: new Map<number, CustomAttrDef[]>(),
+  taskCav: new Map<number, { vals: Record<string, unknown>; modifiedDate: string }>(),
+  rawTasks: null,
+});
+
+const attrDefsCache = cacheStore.attrDefs;
+const taskCavCache = cacheStore.taskCav;
 const RAW_TASKS_CACHE_TTL_MS = 25_000; // 25 seconds
 
 export function invalidateWorkloadTaigaCache() {
-  rawTasksCache = null;
+  cacheStore.rawTasks = null;
   taskCavCache.clear();
 }
 
@@ -48,6 +64,7 @@ export async function fetchUserTasksWithDetails(
   const now = Date.now();
 
   let rawTasks: RawTaigaTask[];
+  const rawTasksCache = cacheStore.rawTasks;
   if (
     rawTasksCache &&
     rawTasksCache.userId === userId &&
@@ -58,7 +75,7 @@ export async function fetchUserTasksWithDetails(
     rawTasks = await taiga<RawTaigaTask[]>(
       `/tasks?assigned_to=${userId}&order_by=-created_date`,
     );
-    rawTasksCache = { userId, data: rawTasks, timestamp: now };
+    cacheStore.rawTasks = { userId, data: rawTasks, timestamp: now };
   }
 
   // Task dihitung ke bulan activity date-nya, bukan bulan pembuatannya. Task
