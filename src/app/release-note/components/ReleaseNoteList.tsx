@@ -2,14 +2,27 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, Loader2, LogIn, RefreshCw } from 'lucide-react';
-import { Select } from '@/components/Select';
+import { AlertCircle, LogIn } from 'lucide-react';
 import type {
   ReleaseNoteList as ReleaseNoteListData,
   ReleaseNoteSummary,
 } from '@/lib/release-note/model';
+import {
+  fetchReleaseNotes,
+  matchesReleaseNote,
+} from '@/lib/release-note/list-client';
+import {
+  matchesDeploymentFilter,
+  type DeploymentMarkFilter,
+} from '@/lib/release-note/deployment-mark';
 import { ReleaseNoteDetailModal } from './ReleaseNoteDetailModal';
 import { ReleaseNoteEditModal } from './ReleaseNoteEditModal';
+import { ReleaseNoteBulkBar } from './ReleaseNoteBulkBar';
+import { ReleaseNoteFilters } from './ReleaseNoteFilters';
+import { ReleaseNoteHeader } from './ReleaseNoteHeader';
+import { ReleaseNotePagination } from './ReleaseNotePagination';
+import { ReleaseNoteTable } from './ReleaseNoteTable';
+import { useDeploymentMarks } from './useDeploymentMarks';
 
 const PAGE_SIZE = 15;
 
@@ -20,25 +33,8 @@ interface ReleaseNoteListProps {
   actionLabel?: string;
   /** Bila diisi, tombol aksi memanggil ini alih-alih membuka detail. */
   onAction?: (note: ReleaseNoteSummary) => void;
-}
-
-async function fetchNotes(): Promise<ReleaseNoteListData> {
-  const response = await fetch('/api/release-note/list');
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new Error(payload.error ?? 'Gagal memuat release note');
-  }
-  return payload as ReleaseNoteListData;
-}
-
-function matches(note: ReleaseNoteSummary, query: string): boolean {
-  const text = query.trim().toLowerCase();
-  if (!text) return true;
-  return (
-    note.subject.toLowerCase().includes(text) ||
-    String(note.ref).includes(text) ||
-    (note.milestone ?? '').toLowerCase().includes(text)
-  );
+  /** Naikkan angka ini untuk memuat ulang daftar dan status form. */
+  refreshKey?: number;
 }
 
 export function ReleaseNoteList({
@@ -46,13 +42,26 @@ export function ReleaseNoteList({
   hint,
   actionLabel = 'Lihat',
   onAction,
+  refreshKey = 0,
 }: ReleaseNoteListProps = {}) {
   const [data, setData] = useState<ReleaseNoteListData | null>(null);
+  const {
+    marks,
+    busyRef,
+    bulkBusy,
+    markError,
+    refresh: refreshMarks,
+    toggleMark,
+    bulkMark,
+    clearMarkError,
+  } = useDeploymentMarks();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState('');
   const [source, setSource] = useState<'ALL' | 'Staging' | 'Production'>('ALL');
   const [status, setStatus] = useState('ALL');
+  const [formStatus, setFormStatus] = useState<DeploymentMarkFilter>('ALL');
   const [page, setPage] = useState(1);
   const [selectedRef, setSelectedRef] = useState<number | null>(null);
   const [editRef, setEditRef] = useState<number | null>(null);
@@ -61,22 +70,22 @@ export function ReleaseNoteList({
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchNotes());
+      setData(await fetchReleaseNotes());
+      await refreshMarks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshMarks]);
 
   useEffect(() => {
     let ignore = false;
-    fetchNotes()
-      .then((payload) => {
-        if (!ignore) {
-          setData(payload);
-          setError(null);
-        }
+    fetchReleaseNotes()
+      .then((notes) => {
+        if (ignore) return;
+        setData(notes);
+        setError(null);
       })
       .catch((err) => {
         if (!ignore) setError(err instanceof Error ? err.message : String(err));
@@ -84,10 +93,11 @@ export function ReleaseNoteList({
       .finally(() => {
         if (!ignore) setLoading(false);
       });
+    void refreshMarks();
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [refreshKey, refreshMarks]);
 
   const notes = useMemo(() => data?.notes ?? [], [data]);
   const statusOptions = useMemo(
@@ -103,9 +113,10 @@ export function ReleaseNoteList({
         (note) =>
           (source === 'ALL' || note.source === source) &&
           (status === 'ALL' || note.status.name === status) &&
-          matches(note, search),
+          matchesDeploymentFilter(formStatus, marks.get(note.ref)) &&
+          matchesReleaseNote(note, search),
       ),
-    [notes, source, status, search],
+    [notes, source, status, formStatus, marks, search],
   );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -113,36 +124,57 @@ export function ReleaseNoteList({
   const start = (currentPage - 1) * PAGE_SIZE;
   const visible = filtered.slice(start, start + PAGE_SIZE);
 
+  const allSelected =
+    visible.length > 0 && visible.every((note) => selected.has(note.ref));
+
+  const toggleSelect = useCallback((noteRef: number) => {
+    setSelected((previous) => {
+      const updated = new Set(previous);
+      if (updated.has(noteRef)) updated.delete(noteRef);
+      else updated.add(noteRef);
+      return updated;
+    });
+  }, []);
+
+  const toggleSelectAll = useCallback(() => {
+    setSelected((previous) => {
+      const updated = new Set(previous);
+      const everyVisible = visible.every((note) => updated.has(note.ref));
+      for (const note of visible) {
+        if (everyVisible) updated.delete(note.ref);
+        else updated.add(note.ref);
+      }
+      return updated;
+    });
+  }, [visible]);
+
+  const selectedRefs = useMemo(() => Array.from(selected), [selected]);
+
+  const applyBulk = useCallback(
+    async (status: 'selesai' | null) => {
+      await bulkMark(selectedRefs, status);
+      setSelected(new Set());
+    },
+    [bulkMark, selectedRefs],
+  );
+
   return (
     <section className='card animate-fade-up'>
-      <div className='row wrap items-start justify-between gap-3 mb-4'>
-        <div>
-          <h2 className='card-title mb-1'>{title}</h2>
-          <p className='muted text-[13px]'>
-            {hint ??
-              (data?.needsLogin
-                ? 'Epic Staging dan Production di Taiga.'
-                : data
-                  ? `${notes.length} tiket untuk ${data.assignee?.name ?? 'akun Taiga aktif'} · ${data.epics
-                      .map((epic) => `${epic.source} ${epic.count}`)
-                      .join(' · ')}`
-                  : 'Diambil dari epic Staging dan Production di Taiga.')}
-          </p>
-        </div>
-        <button
-          type='button'
-          className='btn btn-ghost btn-sm'
-          onClick={() => void load()}
-          disabled={loading}
-        >
-          {loading ? (
-            <Loader2 size={14} className='animate-spin' />
-          ) : (
-            <RefreshCw size={14} />
-          )}
-          Muat ulang
-        </button>
-      </div>
+      <ReleaseNoteHeader
+        title={title}
+        summary={
+          hint ??
+          (data?.needsLogin
+            ? 'Epic Staging dan Production di Taiga.'
+            : data
+              ? `${notes.length} tiket untuk ${data.assignee?.name ?? 'akun Taiga aktif'} · ${data.epics
+                  .map((epic) => `${epic.source} ${epic.count}`)
+                  .join(' · ')}`
+              : 'Diambil dari epic Staging dan Production di Taiga.')
+        }
+        loading={loading}
+        onRefresh={() => void load()}
+      />
 
       {data?.needsLogin ? (
         <div className='alert alert-info flex items-start gap-2'>
@@ -157,50 +189,29 @@ export function ReleaseNoteList({
         </div>
       ) : (
         <>
-          <div className='flex items-center gap-3 flex-wrap mb-4'>
-            <input
-              type='text'
-              className='input h-10 text-xs sm:text-sm rounded-xl w-[280px]'
-              placeholder='Cari judul, nomor, atau sprint'
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              aria-label='Cari release note'
-            />
-            <Select
-              size='sm'
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setPage(1);
-              }}
-              className='w-[170px] !h-10 text-xs sm:text-sm rounded-xl'
-            >
-              <option value='ALL'>Semua Status</option>
-              {statusOptions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              size='sm'
-              value={source}
-              onChange={(event) => {
-                setSource(
-                  event.target.value as 'ALL' | 'Staging' | 'Production',
-                );
-                setPage(1);
-              }}
-              className='w-[170px] !h-10 text-xs sm:text-sm rounded-xl'
-            >
-              <option value='ALL'>Semua Sumber</option>
-              <option value='Staging'>Staging</option>
-              <option value='Production'>Production</option>
-            </Select>
-          </div>
+          <ReleaseNoteFilters
+            search={search}
+            onSearch={(value) => {
+              setSearch(value);
+              setPage(1);
+            }}
+            status={status}
+            statusOptions={statusOptions}
+            onStatus={(value) => {
+              setStatus(value);
+              setPage(1);
+            }}
+            source={source}
+            onSource={(value) => {
+              setSource(value);
+              setPage(1);
+            }}
+            formStatus={formStatus}
+            onFormStatus={(value) => {
+              setFormStatus(value);
+              setPage(1);
+            }}
+          />
 
           {error && (
             <div className='alert alert-error mb-4 flex items-start gap-2'>
@@ -209,118 +220,55 @@ export function ReleaseNoteList({
             </div>
           )}
 
-          {loading && notes.length === 0 ? (
-            <div className='py-10 flex items-center justify-center gap-2 text-slate-500 text-sm'>
-              <Loader2 size={16} className='animate-spin' />
-              Memuat release note dari Taiga...
-            </div>
-          ) : visible.length === 0 ? (
-            <div className='py-10 text-center text-slate-500 text-sm'>
-              {notes.length === 0
-                ? `Belum ada tiket di epic Staging maupun Production yang di-assign ke ${
-                    data?.assignee?.name ?? 'akun Taiga aktif'
-                  }.`
-                : 'Tidak ada release note yang cocok dengan filter.'}
-            </div>
-          ) : (
-            <div className='overflow-x-auto'>
-              <table className='table'>
-                <thead>
-                  <tr className='bg-surface-subtle/50'>
-                    <th className='w-20'>Ref</th>
-                    <th>Judul</th>
-                    <th className='w-28'>Sumber</th>
-                    <th className='w-32'>Status</th>
-                    <th className='text-right whitespace-nowrap'>Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((note) => (
-                    <tr
-                      key={note.id}
-                      className='cursor-pointer'
-                      onClick={() => setSelectedRef(note.ref)}
-                    >
-                      <td className='font-mono text-[12px] text-slate-500'>
-                        #{note.ref}
-                      </td>
-                      <td>
-                        <span className='font-medium'>{note.subject}</span>
-                      </td>
-                      <td className='text-[13px] text-slate-600'>
-                        {note.source}
-                      </td>
-                      <td className='text-[13px] text-slate-600'>
-                        {note.status.name}
-                      </td>
-                      <td className='text-right'>
-                        <div className='flex items-center justify-end gap-1 whitespace-nowrap'>
-                          <button
-                            type='button'
-                            className='btn btn-ghost btn-sm'
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (onAction) {
-                                onAction(note);
-                              } else {
-                                setSelectedRef(note.ref);
-                              }
-                            }}
-                          >
-                            {onAction ? actionLabel : 'Lihat'}
-                          </button>
-                          <button
-                            type='button'
-                            className='btn btn-ghost btn-sm'
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditRef(note.ref);
-                            }}
-                          >
-                            Edit
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {markError && (
+            <div className='alert alert-error mb-4 flex items-start gap-2'>
+              <AlertCircle size={16} className='mt-0.5 shrink-0' />
+              <span>
+                Status form deployment tidak tersimpan: {markError}
+              </span>
             </div>
           )}
 
+          <ReleaseNoteBulkBar
+            selectedCount={selectedRefs.length}
+            busy={bulkBusy}
+            onMarkDone={() => void applyBulk('selesai')}
+            onClearMark={() => void applyBulk(null)}
+            onClearSelection={() => {
+              setSelected(new Set());
+              clearMarkError();
+            }}
+          />
+
+          <ReleaseNoteTable
+            notes={visible}
+            marks={marks}
+            loading={loading}
+            hasAnyNote={notes.length > 0}
+            assigneeName={data?.assignee?.name ?? 'akun Taiga aktif'}
+            actionLabel={onAction ? actionLabel : 'Lihat'}
+            busyRef={busyRef}
+            selected={selected}
+            allSelected={allSelected}
+            onToggleSelect={toggleSelect}
+            onToggleSelectAll={toggleSelectAll}
+            onOpen={(note) => setSelectedRef(note.ref)}
+            onAction={(note) =>
+              onAction ? onAction(note) : setSelectedRef(note.ref)
+            }
+            onEdit={(note) => setEditRef(note.ref)}
+            onMark={(note, next) => void toggleMark(note.ref, next)}
+          />
+
           {filtered.length > 0 && (
-            <div className='row-between mt-4 flex-wrap gap-3'>
-              <div className='dim xs'>
-                Menampilkan <strong>{start + 1}</strong> -{' '}
-                <strong>{Math.min(start + PAGE_SIZE, filtered.length)}</strong>{' '}
-                dari <strong>{filtered.length}</strong> release note
-              </div>
-              {totalPages > 1 && (
-                <div className='flex items-center gap-1.5'>
-                  <button
-                    type='button'
-                    className='btn btn-ghost xs px-2.5 py-1 text-xs'
-                    disabled={currentPage <= 1}
-                    onClick={() => setPage((value) => Math.max(1, value - 1))}
-                  >
-                    Prev
-                  </button>
-                  <span className='dim xs px-2'>
-                    {currentPage} / {totalPages}
-                  </span>
-                  <button
-                    type='button'
-                    className='btn btn-ghost xs px-2.5 py-1 text-xs'
-                    disabled={currentPage >= totalPages}
-                    onClick={() =>
-                      setPage((value) => Math.min(totalPages, value + 1))
-                    }
-                  >
-                    Next
-                  </button>
-                </div>
-              )}
-            </div>
+            <ReleaseNotePagination
+              start={start}
+              pageSize={PAGE_SIZE}
+              total={filtered.length}
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPage={setPage}
+            />
           )}
         </>
       )}

@@ -23,6 +23,7 @@ export function ReleaseDeploymentTab() {
   const [detail, setDetail] = useState<ReleaseNoteDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listVersion, setListVersion] = useState(0);
   const requestRef = useRef(0);
 
   useEffect(() => {
@@ -52,6 +53,7 @@ export function ReleaseDeploymentTab() {
     setDetail(null);
     setError(null);
     setLoading(false);
+    setListVersion((value) => value + 1);
   }, []);
 
   const pick = useCallback(async (note: ReleaseNoteSummary) => {
@@ -100,6 +102,7 @@ export function ReleaseDeploymentTab() {
           hint='Pilih release note yang sudah ada. Judul, tiket, waktu, dan task deployment-nya dipakai untuk menyiapkan isian form.'
           actionLabel='Buat form'
           onAction={(note) => void pick(note)}
+          refreshKey={listVersion}
         />
       </div>
 

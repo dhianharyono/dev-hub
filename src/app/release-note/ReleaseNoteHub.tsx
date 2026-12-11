@@ -17,9 +17,11 @@ const TABS: { key: ReleaseNoteTab; label: string; icon: typeof ListChecks }[] = 
 export function ReleaseNoteHub() {
   const [tab, setTab] = useState<ReleaseNoteTab>('list');
   const [deployOpened, setDeployOpened] = useState(false);
+  const [listVersion, setListVersion] = useState(0);
 
   function selectTab(next: ReleaseNoteTab) {
     if (next === 'deploy') setDeployOpened(true);
+    if (next === 'list') setListVersion((value) => value + 1);
     setTab(next);
   }
 
@@ -63,7 +65,7 @@ export function ReleaseNoteHub() {
       </div>
 
       <div hidden={tab !== 'list'}>
-        <ReleaseNoteList />
+        <ReleaseNoteList refreshKey={listVersion} />
       </div>
       <div hidden={tab !== 'create'}>
         <ReleaseNoteWorkspace />

@@ -26,6 +26,9 @@ import {
   type FormAnswer,
   type FormSection,
 } from '@/lib/release-deployment/form';
+import { isFullyFilled } from '@/lib/release-note/deployment-mark';
+import { saveDeploymentMarkRequest } from '@/lib/release-note/mark-client';
+import { DeploymentMarkPanel } from './DeploymentMarkPanel';
 
 interface DeploymentFormStepProps {
   form: ReleaseStoryForm;
@@ -338,6 +341,7 @@ export function DeploymentFormStep({
   const [filling, setFilling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AutofillResponse | null>(null);
+  const [markVersion, setMarkVersion] = useState(0);
 
   const patch = (changes: Partial<DeploymentFormInput>) => {
     setResult(null);
@@ -393,7 +397,23 @@ export function DeploymentFormStep({
       if (!response.ok) {
         throw new Error(data.error ?? 'Gagal menjalankan autofill');
       }
-      setResult(data as AutofillResponse);
+      const filled = data as AutofillResponse;
+      setResult(filled);
+      if (isFullyFilled(filled.filled, filled.total)) {
+        try {
+          await saveDeploymentMarkRequest({
+            noteRef: created.story.ref,
+            status: 'terisi',
+            filled: filled.filled,
+            total: filled.total,
+          });
+          setMarkVersion((value) => value + 1);
+        } catch {
+          setError(
+            'Form sudah terisi, tetapi status penanda gagal disimpan. Tandai manual di bagian Status form deployment.',
+          );
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -951,6 +971,11 @@ export function DeploymentFormStep({
             </p>
           </div>
         )}
+
+        <DeploymentMarkPanel
+          noteRef={created.story.ref}
+          refreshKey={markVersion}
+        />
 
         <div className='mt-4 flex flex-wrap items-center justify-between gap-2'>
           <button type='button' className='btn btn-ghost' onClick={onBack}>

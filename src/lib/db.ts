@@ -123,6 +123,15 @@ CREATE TABLE IF NOT EXISTS gl_commit_reviews (
   reviewed_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_commit_reviews_status ON gl_commit_reviews(status);
+
+CREATE TABLE IF NOT EXISTS release_deployment_form (
+  note_ref   INTEGER PRIMARY KEY,          -- ref user story release note di Taiga
+  status     TEXT NOT NULL,                -- 'terisi' | 'selesai'
+  filled     INTEGER NOT NULL DEFAULT 0,   -- field yang berhasil diisi autofill
+  total      INTEGER NOT NULL DEFAULT 0,   -- field yang dikenali di form
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 const globalForDb = globalThis as unknown as { __devhubDb?: DatabaseSync };
