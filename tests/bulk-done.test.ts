@@ -8,6 +8,7 @@ import {
   pickDefaultTargetStatusName,
   pickDoneStatus,
   taskDayKey,
+  withoutClosedTasks,
 } from '../src/app/tasks/board/bulk-done';
 import type { AssignedTaskItem } from '../src/app/api/taiga/assigned/route';
 import type { Status } from '../src/app/tasks/board/types';
@@ -238,5 +239,12 @@ describe('bulk done helper', () => {
 
     expect(plan.targets).toEqual([]);
     expect(plan.withoutTargetStatus).toBe(1);
+  });
+
+  it('membuang task yang baru ditutup dari daftar aktif', () => {
+    const tasks = [task(1, '2026-11-12'), task(2, '2026-11-12')];
+    expect(withoutClosedTasks(tasks, [1]).map((t) => t.id)).toEqual([2]);
+    expect(withoutClosedTasks(tasks, [])).toBe(tasks);
+    expect(withoutClosedTasks(tasks, [3]).map((t) => t.id)).toEqual([1, 2]);
   });
 });

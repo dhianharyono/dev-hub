@@ -102,6 +102,19 @@ export function taskDayKey(task: AssignedTaskItem): string {
 }
 
 /**
+ * Buang task yang baru ditutup dari daftar saat filter "hanya aktif" menyala.
+ * Tanpa filter itu daftar tetap memuat task tertutup beserta status barunya.
+ */
+export function withoutClosedTasks(
+  tasks: AssignedTaskItem[],
+  closedIds: Iterable<number>,
+): AssignedTaskItem[] {
+  const ids = new Set(closedIds);
+  if (ids.size === 0) return tasks;
+  return tasks.filter((task) => !ids.has(task.id));
+}
+
+/**
  * Susun pilihan hari untuk dialog: semua hari yang punya task aktif, plus
  * opsi "Semua hari" di urutan pertama.
  */

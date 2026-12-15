@@ -10,6 +10,7 @@ import {
   buildBulkStatusOptions,
   pickDefaultTargetStatusName,
   ALL_DAYS,
+  withoutClosedTasks,
 } from './bulk-done';
 import type { ProjectTaskGroup, Status } from './types';
 
@@ -118,6 +119,11 @@ export function useAssignedBoard({
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Gagal memperbarui status task.');
       }
+      if (assignedActiveOnly && newStatusObj?.is_closed) {
+        // Task tertutup tidak lagi termasuk daftar aktif,
+        // jadi buang sekarang tanpa menunggu refresh.
+        setAssignedTasks((prev) => withoutClosedTasks(prev, [task.id]));
+      }
       setUpdateSuccessTaskId(task.id);
       setTimeout(() => setUpdateSuccessTaskId(null), 2500);
     } catch (e) {
@@ -189,8 +195,15 @@ export function useAssignedBoard({
     }
 
     if (successIds.size > 0) {
-      setAssignedTasks((prev) =>
-        prev.map((t) => {
+      const closedIds = bulkDonePlan.targets
+        .filter(
+          (target) =>
+            successIds.has(target.task.id) && target.status.is_closed,
+        )
+        .map((target) => target.task.id);
+
+      setAssignedTasks((prev) => {
+        const updated = prev.map((t) => {
           if (!successIds.has(t.id)) return t;
           const status = bulkDonePlan.targets.find(
             (target) => target.task.id === t.id,
@@ -206,8 +219,12 @@ export function useAssignedBoard({
             },
             isClosed: Boolean(status.is_closed),
           };
-        }),
-      );
+        });
+        // Task yang ditutup langsung hilang dari daftar aktif.
+        return assignedActiveOnly
+          ? withoutClosedTasks(updated, closedIds)
+          : updated;
+      });
     }
 
     setBulkDoneRunning(false);
@@ -435,6 +452,10 @@ export function useAssignedBoard({
         };
       }),
     );
+
+    if (assignedActiveOnly && newStatusObj?.is_closed) {
+      setAssignedTasks((prev) => withoutClosedTasks(prev, [taskId]));
+    }
 
     if (projectChanged) {
       // Muat ulang agar status dan daftar project untuk grup baru ikut tersinkron.
