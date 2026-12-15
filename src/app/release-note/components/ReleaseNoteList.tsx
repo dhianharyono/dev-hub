@@ -15,6 +15,11 @@ import {
   matchesDeploymentFilter,
   type DeploymentMarkFilter,
 } from '@/lib/release-note/deployment-mark';
+import {
+  collectSquads,
+  matchesSquadFilter,
+  NO_SQUAD,
+} from '@/lib/release-note/squad';
 import { ReleaseNoteDetailModal } from './ReleaseNoteDetailModal';
 import { ReleaseNoteEditModal } from './ReleaseNoteEditModal';
 import { ReleaseNoteBulkBar } from './ReleaseNoteBulkBar';
@@ -61,6 +66,7 @@ export function ReleaseNoteList({
   const [search, setSearch] = useState('');
   const [source, setSource] = useState<'ALL' | 'Staging' | 'Production'>('ALL');
   const [status, setStatus] = useState('ALL');
+  const [squad, setSquad] = useState('ALL');
   const [formStatus, setFormStatus] = useState<DeploymentMarkFilter>('ALL');
   const [page, setPage] = useState(1);
   const [selectedRef, setSelectedRef] = useState<number | null>(null);
@@ -107,16 +113,25 @@ export function ReleaseNoteList({
       ),
     [notes],
   );
+  const squadOptions = useMemo(
+    () => collectSquads(notes.map((note) => note.subject)),
+    [notes],
+  );
+  const hasNoSquad = useMemo(
+    () => notes.some((note) => matchesSquadFilter(note.subject, NO_SQUAD)),
+    [notes],
+  );
   const filtered = useMemo(
     () =>
       notes.filter(
         (note) =>
           (source === 'ALL' || note.source === source) &&
           (status === 'ALL' || note.status.name === status) &&
+          matchesSquadFilter(note.subject, squad) &&
           matchesDeploymentFilter(formStatus, marks.get(note.ref)) &&
           matchesReleaseNote(note, search),
       ),
-    [notes, source, status, formStatus, marks, search],
+    [notes, source, status, squad, formStatus, marks, search],
   );
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -193,6 +208,13 @@ export function ReleaseNoteList({
             search={search}
             onSearch={(value) => {
               setSearch(value);
+              setPage(1);
+            }}
+            squad={squad}
+            squadOptions={squadOptions}
+            hasNoSquad={hasNoSquad}
+            onSquad={(value) => {
+              setSquad(value);
               setPage(1);
             }}
             status={status}

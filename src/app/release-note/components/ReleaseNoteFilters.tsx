@@ -2,10 +2,15 @@
 
 import { Select } from '@/components/Select';
 import type { DeploymentMarkFilter } from '@/lib/release-note/deployment-mark';
+import { NO_SQUAD, NO_SQUAD_LABEL } from '@/lib/release-note/squad';
 
 interface ReleaseNoteFiltersProps {
   search: string;
   onSearch: (value: string) => void;
+  squad: string;
+  squadOptions: string[];
+  hasNoSquad: boolean;
+  onSquad: (value: string) => void;
   status: string;
   statusOptions: string[];
   onStatus: (value: string) => void;
@@ -19,6 +24,10 @@ interface ReleaseNoteFiltersProps {
 export function ReleaseNoteFilters({
   search,
   onSearch,
+  squad,
+  squadOptions,
+  hasNoSquad,
+  onSquad,
   status,
   statusOptions,
   onStatus,
@@ -37,6 +46,21 @@ export function ReleaseNoteFilters({
         onChange={(event) => onSearch(event.target.value)}
         aria-label='Cari release note'
       />
+      <Select
+        size='sm'
+        value={squad}
+        onChange={(event) => onSquad(event.target.value)}
+        className='w-[170px] !h-10 text-xs sm:text-sm rounded-xl'
+        aria-label='Saring skuad'
+      >
+        <option value='ALL'>Semua Skuad</option>
+        {squadOptions.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+        {hasNoSquad && <option value={NO_SQUAD}>{NO_SQUAD_LABEL}</option>}
+      </Select>
       <Select
         size='sm'
         value={status}

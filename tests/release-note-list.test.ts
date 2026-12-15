@@ -6,6 +6,12 @@ import {
   toReleaseNoteSummary,
   type ReleaseNoteSummary,
 } from '../src/lib/release-note/model';
+import {
+  collectSquads,
+  matchesSquadFilter,
+  NO_SQUAD,
+  squadFromSubject,
+} from '../src/lib/release-note/squad';
 
 const ctx = { baseUrl: 'https://taiga.example.com', projectSlug: 'SPA' };
 
@@ -112,5 +118,44 @@ describe('release note list', () => {
     expect(sortReleaseNotes([older, base, newer]).map((n) => n.ref)).toEqual([
       200, 12487, 100,
     ]);
+  });
+});
+
+describe('saringan skuad release note', () => {
+  it('membaca skuad dari judul dan menyamakan singkatan', () => {
+    expect(squadFromSubject('[Dakocan] (15/12) Deployment Checklist MoM')).toBe(
+      'Dakocan',
+    );
+    expect(squadFromSubject('[CT] (10/12) Deployment Checklist X')).toBe(
+      'Control Tower',
+    );
+    expect(squadFromSubject('[control tower] (10/12) Deployment X')).toBe(
+      'Control Tower',
+    );
+  });
+
+  it('memberi skuad kosong saat judul tanpa tanda kurung siku', () => {
+    expect(squadFromSubject('Deployment Checklist tanpa skuad')).toBe('');
+    expect(squadFromSubject('[] (10/12) Deployment')).toBe('');
+  });
+
+  it('menyaring sesuai pilihan dan opsi tanpa skuad', () => {
+    expect(matchesSquadFilter('[Dakocan] (15/12) X', 'ALL')).toBe(true);
+    expect(matchesSquadFilter('[Dakocan] (15/12) X', 'Dakocan')).toBe(true);
+    expect(matchesSquadFilter('[Dakocan] (15/12) X', 'Core')).toBe(false);
+    expect(matchesSquadFilter('Tanpa skuad', NO_SQUAD)).toBe(true);
+    expect(matchesSquadFilter('[Core] (01/12) X', NO_SQUAD)).toBe(false);
+  });
+
+  it('mengumpulkan skuad unik dan urut abjad', () => {
+    expect(
+      collectSquads([
+        '[Dakocan] (15/12) X',
+        '[CT] (10/12) X',
+        '[Core] (01/12) X',
+        '[Control Tower] (11/12) X',
+        'Tanpa skuad',
+      ]),
+    ).toEqual(['Control Tower', 'Core', 'Dakocan']);
   });
 });
