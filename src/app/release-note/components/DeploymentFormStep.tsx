@@ -37,6 +37,10 @@ interface DeploymentFormStepProps {
   formUrl: string;
   onBack: () => void;
   onFinish?: () => void;
+  /** Dipanggil setelah status "selesai" tersimpan. */
+  onSubmitted?: () => void;
+  /** Ikut tutup user story Taiga (status Done) saat submit. */
+  closeStoryOnSubmit?: boolean;
 }
 
 interface AutofillResponse {
@@ -333,6 +337,8 @@ export function DeploymentFormStep({
   formUrl,
   onBack,
   onFinish,
+  onSubmitted,
+  closeStoryOnSubmit = false,
 }: DeploymentFormStepProps) {
   const [input, setInput] = useState<DeploymentFormInput>(() =>
     initialInput(form, created, memberName),
@@ -428,7 +434,8 @@ export function DeploymentFormStep({
         <p className='hint'>
           dev-hub mengisi form MS Forms lewat Google Chrome yang sudah login
           Microsoft. Form tidak disubmit otomatis: periksa lalu tekan Submit
-          sendiri.
+          sendiri. Setelah itu tekan Tandai sudah submit: status form disimpan,
+          user story di Taiga diubah menjadi Done, lalu kembali ke daftar.
         </p>
 
         <div className='mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2'>
@@ -975,6 +982,8 @@ export function DeploymentFormStep({
         <DeploymentMarkPanel
           noteRef={created.story.ref}
           refreshKey={markVersion}
+          onSubmitted={onSubmitted}
+          closeStory={closeStoryOnSubmit}
         />
 
         <div className='mt-4 flex flex-wrap items-center justify-between gap-2'>

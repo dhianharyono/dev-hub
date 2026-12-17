@@ -114,6 +114,8 @@ export function ReleaseDeploymentTab() {
             memberName=''
             formUrl={options?.formUrl ?? ''}
             onBack={backToList}
+            onSubmitted={backToList}
+            closeStoryOnSubmit
           />
         ) : (
           <section className='card animate-fade-up'>

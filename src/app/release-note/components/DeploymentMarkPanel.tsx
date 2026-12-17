@@ -11,11 +11,19 @@ import {
   clearDeploymentMarkRequest,
   saveDeploymentMarkRequest,
 } from '@/lib/release-note/mark-client';
+import { closeReleaseNoteStoryRequest } from '@/lib/release-note/story-client';
 
 interface DeploymentMarkPanelProps {
   noteRef: number;
   /** Naikkan angka ini agar panel memuat ulang status dari server. */
   refreshKey: number;
+  /** Dipanggil setelah status selesai tersimpan, mis. untuk kembali ke daftar. */
+  onSubmitted?: () => void;
+  /**
+   * Ikut menutup user story di Taiga saat submit. Hanya dipakai di tab
+   * pembuatan form deployment, bukan di daftar.
+   */
+  closeStory?: boolean;
 }
 
 function messageOf(error: unknown): string {
@@ -29,6 +37,8 @@ function messageOf(error: unknown): string {
 export function DeploymentMarkPanel({
   noteRef,
   refreshKey,
+  onSubmitted,
+  closeStory = false,
 }: DeploymentMarkPanelProps) {
   const [mark, setMark] = useState<DeploymentMark | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,7 +65,7 @@ export function DeploymentMarkPanel({
         }
       })
       .catch((err) => {
-        if (!ignore) setError(messageOf(err));
+        if (!ignore) setError(`Gagal memuat status form: ${messageOf(err)}`);
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -73,23 +83,36 @@ export function DeploymentMarkPanel({
         if (next === null) {
           await clearDeploymentMarkRequest(noteRef);
           setMark(null);
-        } else {
-          setMark(
-            await saveDeploymentMarkRequest({
-              noteRef,
-              status: next,
-              filled: mark?.filled ?? 0,
-              total: mark?.total ?? 0,
-            }),
-          );
+          return;
         }
+
+        if (closeStory) {
+          try {
+            await closeReleaseNoteStoryRequest(noteRef);
+          } catch (err) {
+            setError(
+              `Status user story gagal diubah menjadi Done: ${messageOf(err)}. Status form belum ditandai.`,
+            );
+            return;
+          }
+        }
+
+        setMark(
+          await saveDeploymentMarkRequest({
+            noteRef,
+            status: next,
+            filled: mark?.filled ?? 0,
+            total: mark?.total ?? 0,
+          }),
+        );
+        onSubmitted?.();
       } catch (err) {
-        setError(messageOf(err));
+        setError(`Status form tidak tersimpan: ${messageOf(err)}`);
       } finally {
         setBusy(false);
       }
     },
-    [noteRef, mark],
+    [noteRef, mark, onSubmitted, closeStory],
   );
 
   const badgeClass =
@@ -141,13 +164,15 @@ export function DeploymentMarkPanel({
       <p className='mt-1.5 text-slate-500'>
         {mark
           ? `Terakhir diperbarui ${formatTanggalJam(new Date(mark.updatedAt))}.`
-          : 'Status terisi dicatat otomatis setelah autofill mengisi semua field.'}
+          : closeStory
+            ? 'Status terisi dicatat otomatis setelah autofill mengisi semua field. Submit sekaligus mengubah user story menjadi Done.'
+            : 'Status terisi dicatat otomatis setelah autofill mengisi semua field.'}
       </p>
 
       {error && (
         <p className='mt-1.5 flex items-start gap-1.5 text-rose-700'>
           <AlertCircle size={13} className='mt-0.5 shrink-0' />
-          <span>Status form tidak tersimpan: {error}</span>
+          <span>{error}</span>
         </p>
       )}
     </div>
