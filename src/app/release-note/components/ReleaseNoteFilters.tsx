@@ -1,6 +1,7 @@
 'use client';
 
 import { Select } from '@/components/Select';
+import { RotateCcw } from 'lucide-react';
 import type { DeploymentMarkFilter } from '@/lib/release-note/deployment-mark';
 import { NO_SQUAD, NO_SQUAD_LABEL } from '@/lib/release-note/squad';
 
@@ -18,6 +19,9 @@ interface ReleaseNoteFiltersProps {
   onSource: (value: 'ALL' | 'Staging' | 'Production') => void;
   formStatus: DeploymentMarkFilter;
   onFormStatus: (value: DeploymentMarkFilter) => void;
+  onReset: () => void;
+  /** True bila ada filter yang sedang aktif. */
+  canReset: boolean;
 }
 
 /** Saringan daftar release note: teks, status tiket, sumber, status form. */
@@ -35,6 +39,8 @@ export function ReleaseNoteFilters({
   onSource,
   formStatus,
   onFormStatus,
+  onReset,
+  canReset,
 }: ReleaseNoteFiltersProps) {
   return (
     <div className='flex items-center gap-3 flex-wrap mb-4'>
@@ -100,6 +106,16 @@ export function ReleaseNoteFilters({
         <option value='terisi'>Menunggu submit</option>
         <option value='selesai'>Sudah dibuat</option>
       </Select>
+      <button
+        type='button'
+        className='btn btn-ghost btn-sm !h-10'
+        onClick={onReset}
+        disabled={!canReset}
+        title='Kembalikan semua filter ke awal'
+      >
+        <RotateCcw size={14} />
+        Reset filter
+      </button>
     </div>
   );
 }

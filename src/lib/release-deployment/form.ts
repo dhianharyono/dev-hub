@@ -391,6 +391,16 @@ export function buildFormAnswers(input: DeploymentFormInput): FormAnswer[] {
   return answers;
 }
 
+/** Database terisi sebagian tanpa jenis database yang terdampak. */
+function missingDatabaseType(
+  types: string[],
+  details: string[],
+): boolean {
+  return (
+    types.length === 0 && details.some((value) => value.trim().length > 0)
+  );
+}
+
 /** Field wajib pada form yang harus terisi sebelum autofill dijalankan. */
 export function missingRequiredFields(input: DeploymentFormInput): string[] {
   const missing: string[] = [];
@@ -402,5 +412,25 @@ export function missingRequiredFields(input: DeploymentFormInput): string[] {
   if (input.picQa.length === 0) missing.push('PIC Software Quality Assurance');
   if (!input.picHoe.trim()) missing.push('PIC HoE');
   if (!input.deployDate.trim()) missing.push('Tanggal Deploy');
+  if (
+    missingDatabaseType(input.databaseTypes, [
+      input.databaseName,
+      input.tableName,
+      input.columnName,
+      input.databaseDescription,
+    ])
+  ) {
+    missing.push('Database Yang Terdampak (BE)');
+  }
+  if (
+    missingDatabaseType(input.fullstackDatabaseTypes, [
+      input.fullstackDatabaseName,
+      input.fullstackTableName,
+      input.fullstackColumnName,
+      input.fullstackDatabaseDescription,
+    ])
+  ) {
+    missing.push('Database Yang Terdampak (Fullstack)');
+  }
   return missing;
 }

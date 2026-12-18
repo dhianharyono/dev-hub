@@ -192,6 +192,12 @@ function DatabaseInputs({
   onChange: (changes: Partial<DatabaseValues>) => void;
   onToggleType: (type: string) => void;
 }) {
+  const needType =
+    values.types.length === 0 &&
+    [values.name, values.table, values.column, values.description].some(
+      (value) => value.trim().length > 0,
+    );
+
   return (
     <div className='mt-3.5'>
       <div className='field'>
@@ -211,7 +217,9 @@ function DatabaseInputs({
                 className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
                   active
                     ? 'border-brand bg-brand-light text-brand'
-                    : 'border-border-strong text-slate-500 hover:border-brand'
+                    : needType
+                      ? 'border-rose-300 bg-rose-50 text-rose-700 hover:border-rose-400'
+                      : 'border-border-strong text-slate-500 hover:border-brand'
                 }`}
               >
                 {type}
@@ -219,6 +227,12 @@ function DatabaseInputs({
             );
           })}
         </div>
+        {needType && (
+          <p className='mt-1.5 text-xs font-medium text-rose-700'>
+            Pilih Database Yang Terdampak (MongoDB, PostgreSQL, atau Elastic)
+            agar ikut terisi di form.
+          </p>
+        )}
       </div>
 
       <div className='mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2'>

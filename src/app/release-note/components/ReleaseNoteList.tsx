@@ -165,6 +165,22 @@ export function ReleaseNoteList({
 
   const selectedRefs = useMemo(() => Array.from(selected), [selected]);
 
+  const canResetFilters =
+    search !== '' ||
+    squad !== 'ALL' ||
+    status !== 'ALL' ||
+    source !== 'ALL' ||
+    formStatus !== 'ALL';
+
+  const resetFilters = () => {
+    setSearch('');
+    setSquad('ALL');
+    setStatus('ALL');
+    setSource('ALL');
+    setFormStatus('ALL');
+    setPage(1);
+  };
+
   const applyBulk = useCallback(
     async (status: 'selesai' | null) => {
       await bulkMark(selectedRefs, status);
@@ -233,6 +249,8 @@ export function ReleaseNoteList({
               setFormStatus(value);
               setPage(1);
             }}
+            onReset={resetFilters}
+            canReset={canResetFilters}
           />
 
           {error && (

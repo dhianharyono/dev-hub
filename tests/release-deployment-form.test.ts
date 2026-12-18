@@ -247,6 +247,34 @@ describe('buildFormAnswers', () => {
     expect(missingRequiredFields(input())).toEqual([]);
   });
 
+  it('mewajibkan Database Yang Terdampak bila detail database sudah diisi', () => {
+    expect(
+      missingRequiredFields(input({ databaseName: 'padiumkm' })),
+    ).toContain('Database Yang Terdampak (BE)');
+    expect(
+      missingRequiredFields(input({ tableName: 'release_tracker', columnName: 'status', databaseDescription: 'tambah kolom' })),
+    ).toContain('Database Yang Terdampak (BE)');
+    expect(
+      missingRequiredFields(input({ fullstackDatabaseName: 'padiumkm' })),
+    ).toContain('Database Yang Terdampak (Fullstack)');
+    expect(
+      missingRequiredFields(
+        input({ databaseTypes: ['PostgreSQL'], databaseName: 'padiumkm' }),
+      ),
+    ).toEqual([]);
+    expect(
+      missingRequiredFields(
+        input({
+          fullstackDatabaseTypes: ['MongoDB'],
+          fullstackDatabaseName: 'padiumkm',
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      missingRequiredFields(input({ databaseName: '   ', tableName: '  ' })),
+    ).toEqual([]);
+  });
+
   it('menghasilkan skrip browser yang valid dan membawa jawaban', () => {
     const script = buildFillScript(
       buildFormAnswers(input({ judul: 'Release "Tracker"' })),
